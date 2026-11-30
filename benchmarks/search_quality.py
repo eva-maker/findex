@@ -1,9 +1,9 @@
-"""Precision@5 для режимів пошуку: BM25 (AND), BM25 (OR), semantic, hybrid.
+"""Precision@5 for the search modes: BM25 (AND), BM25 (OR), semantic, hybrid.
 
     python -m benchmarks.search_quality index.bin embeddings.npz eval/queries.json eval/queries_paraphrase.json
 
-Для кожного файлу запитів друкується markdown-таблиця (вставляй у README):
-у дужках — місце першого правильного документа в топі (з одним правильним P@5 ≤ 0.20).
+Prints a Markdown table for every query file (ready for docs/search-quality.md):
+in parentheses, the rank of the first relevant document (with one relevant document P@5 ≤ 0.20).
 """
 
 import argparse
@@ -40,7 +40,7 @@ def _keyword(index: Index, query: str) -> list[int]:
 
 
 def first_relevant(titles: list[str], fragments: list[str]) -> str:
-    """Місце першого правильного документа в топі (чесніше за P@5, коли правильний лише один)."""
+    """Rank of the first relevant document (fairer than P@5 when only one document is relevant)."""
     frags = [f.lower() for f in fragments]
     for place, title in enumerate(titles, start=1):
         if any(f in title.lower() for f in frags):
@@ -82,7 +82,7 @@ def main() -> None:
             cases: list[Case] = json.loads(path.read_text(encoding="utf-8"))
             totals = dict.fromkeys(ranked, 0.0)
             print(f"\n### {path.name}\n")
-            print("| Запит | " + " | ".join(ranked) + " |")
+            print("| Query | " + " | ".join(ranked) + " |")
             print("|---|" + "---:|" * len(ranked))
             for case in cases:
                 row: list[str] = []
@@ -93,7 +93,7 @@ def main() -> None:
                     row.append(f"{p:.2f} ({first_relevant(titles, case['relevant'])})")
                 print(f"| {case['query']} | " + " | ".join(row) + " |")
             means = " | ".join(f"{totals[n] / len(cases):.2f}" for n in ranked)
-            print(f"| **середнє** | {means} |")
+            print(f"| **mean** | {means} |")
 
 
 if __name__ == "__main__":

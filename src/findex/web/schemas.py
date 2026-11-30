@@ -13,9 +13,9 @@ class SearchHit(BaseModel):
 class SearchResponse(BaseModel):
     query: str
     mode: str = "keyword"
-    total: int = Field(description="Скільки документів підходить під запит (до пагінації).")
+    total: int = Field(description="How many documents match the query (before pagination).")
     page: int
-    k: int = Field(description="Розмір сторінки.")
+    k: int = Field(description="Page size.")
     took_ms: float
     results: list[SearchHit]
 
@@ -23,7 +23,7 @@ class SearchResponse(BaseModel):
 class DocumentResponse(BaseModel):
     doc_id: int
     title: str
-    length: int = Field(description="Кількість токенів.")
+    length: int = Field(description="Number of tokens.")
     text: str
 
 

@@ -1,4 +1,4 @@
-"""Побудова індексу на маленькому корпусі з conftest.py."""
+"""Index building on the tiny corpus from conftest.py."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -30,7 +30,7 @@ def test_postings_are_sorted_by_doc_id(tiny_index: Index) -> None:
 
 
 def test_positions_are_recorded_when_requested(tiny_index_pos: Index) -> None:
-    # "the cat sat the cat ran": cat на позиціях 1 і 4
+    # "the cat sat the cat ran": cat at positions 1 and 4
     assert tiny_index_pos["cat"][0].positions == (1, 4)
     assert tiny_index_pos.has_positions is True
 

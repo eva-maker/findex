@@ -25,8 +25,8 @@ def get_snapshot(request: Request) -> SearchSnapshot:
     """
     snapshot: SearchSnapshot | None = getattr(request.app.state, "snapshot", None)
     if snapshot is None:
-        # Індекс ще не завантажено (або lifespan не запускався): чесно кажемо «зараз недоступно».
-        raise HTTPException(status_code=503, detail="індекс ще не завантажено")
+        # The index is not loaded yet (or lifespan did not run): honestly answer "unavailable".
+        raise HTTPException(status_code=503, detail="the index is not loaded yet")
     return snapshot
 
 
@@ -51,7 +51,7 @@ SyncDep = Annotated[IndexSynchronizer | None, Depends(get_synchronizer)]
 
 
 def get_semantic(request: Request) -> tuple[SemanticIndex, Embedder] | None:
-    """None — векторів немає: режими semantic/hybrid тоді недоступні."""
+    """None when there are no vectors: semantic/hybrid modes are then unavailable."""
     sem: SemanticIndex | None = getattr(request.app.state, "semantic", None)
     embedder: Embedder | None = getattr(request.app.state, "embedder", None)
     return (sem, embedder) if sem is not None and embedder is not None else None

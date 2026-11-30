@@ -1,12 +1,12 @@
-"""Канонізація адрес і перевірка домену.
+"""URL canonicalization and domain checks.
 
-Дві адреси, що ведуть на ту саму сторінку, мають мати однаковий запис, інакше множина
-``seen`` не вбереже від повторного завантаження. Канонізуємо так:
+Two URLs pointing to the same page must have the same form, otherwise the ``seen``
+set will not prevent fetching it twice. Canonical form:
 
-  * схема і хост у нижньому регістрі, порт за замовчуванням (80/443) прибираємо;
-  * фрагмент після ``#`` відкидаємо (сервер його не бачить);
-  * порожній шлях -> ``/``, слеш наприкінці прибираємо (крім кореня);
-  * параметри query сортуємо за назвою.
+  * lowercase scheme and host, default port (80/443) removed;
+  * the ``#`` fragment is dropped (the server never sees it);
+  * empty path -> ``/``, trailing slash removed (except for the root);
+  * query parameters sorted by name.
 """
 
 from collections.abc import Collection
@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
-# Розширення, за якими видно, що це не HTML: такі адреси навіть не просимо.
+# Extensions that are clearly not HTML: such URLs are not even requested.
 _SKIP_SUFFIXES = (
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".pdf", ".zip", ".gz",
     ".tar", ".mp3", ".mp4", ".avi", ".css", ".js", ".json", ".xml", ".woff", ".woff2",
@@ -22,21 +22,21 @@ _SKIP_SUFFIXES = (
 
 
 def canonicalize(url: str, base: str | None = None) -> str | None:
-    """Привести адресу до канонічного вигляду; None, якщо це не http(s)-адреса.
+    """Canonical form of a URL; None if it is not an http(s) URL.
 
-    ``base`` потрібен для відносних посилань (``../a.html``).
+    ``base`` is needed for relative links (``../a.html``).
     """
     try:
         parts = urlsplit(urljoin(base, url) if base is not None else url)
         host = parts.hostname
         port = parts.port
-    except ValueError:  # напр. "http://[bad" або порт не число
+    except ValueError:  # e.g. "http://[bad" or a non-numeric port
         return None
     scheme = parts.scheme.lower()
     if scheme not in _DEFAULT_PORTS or not host:
         return None
 
-    netloc = f"[{host}]" if ":" in host else host  # IPv6 повертаємо в квадратних дужках
+    netloc = f"[{host}]" if ":" in host else host  # IPv6 goes back into square brackets
     if port is not None and port != _DEFAULT_PORTS[scheme]:
         netloc = f"{netloc}:{port}"
 
@@ -48,16 +48,16 @@ def canonicalize(url: str, base: str | None = None) -> str | None:
 
 
 def host_of(url: str) -> str:
-    """``host[:port]`` канонічної адреси: ключ для ліміту на хост і кешу robots.txt."""
+    """``host[:port]`` of a canonical URL: the key for per-host limits and the robots.txt cache."""
     return urlsplit(url).netloc
 
 
 def looks_like_page(url: str) -> bool:
-    """False для адрес, що явно ведуть на картинку, архів чи скрипт."""
+    """False for URLs that clearly point to an image, archive or script."""
     return not urlsplit(url).path.lower().endswith(_SKIP_SUFFIXES)
 
 
 def in_allowed_domains(url: str, domains: Collection[str], *, subdomains: bool = True) -> bool:
-    """Хост збігається з дозволеним доменом (і, якщо ``subdomains``, з його піддоменами)."""
+    """The host matches an allowed domain (or, with ``subdomains``, one of its subdomains)."""
     host = urlsplit(url).hostname or ""
     return any(host == d or (subdomains and host.endswith("." + d)) for d in domains)

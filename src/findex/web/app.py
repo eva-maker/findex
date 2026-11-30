@@ -1,6 +1,6 @@
-"""FastAPI-застосунок: lifespan, маршрути JSON і HTML, обробка помилок.
+"""FastAPI application: lifespan, JSON and HTML routes, error handling.
 
-Запуск: `findex serve` (або `uvicorn findex.web.app:create_app --factory`).
+Run with `findex serve` (or `uvicorn findex.web.app:create_app --factory`).
 """
 
 import asyncio
@@ -60,7 +60,7 @@ templates.env.filters["highlight"] = highlight
 
 @lru_cache(maxsize=1)
 def _stats(index: Index) -> IndexStats:
-    """Статистика рахується один раз на індекс: обхід усього індексу задорогий для кожного запиту."""
+    """Statistics are computed once per index: walking the whole index is too expensive per request."""
     return index_stats(index, top=10)
 
 
@@ -96,7 +96,7 @@ def create_app(
     settings: Settings | None = None,
     embedder_factory: Callable[[], Embedder] | None = None,
 ) -> FastAPI:
-    # Settings() без аргументів читає INDEX_PATH з оточення; немає — ValidationError одразу.
+    # Settings() reads the environment; invalid configuration fails right here with ValidationError.
     settings = settings or Settings()  # pyright: ignore[reportCallIssue]
     logging.getLogger("findex").setLevel(settings.log_level.upper())
     if not logging.getLogger().handlers:
@@ -105,12 +105,12 @@ def create_app(
     def load_file_snapshot(app: FastAPI) -> None:
         assert settings.index_path is not None  # guaranteed by Settings validation
         index = load_index(settings.index_path)
-        log.info("індекс завантажено: %s", index)
+        log.info("index loaded: %s", index)
         vectors_for(index)
         store = FileStore(index, settings.corpus_dir)
         warm_started = time.perf_counter()
         warmed = store.warm()
-        log.info("токени %d документів: %.1f с", warmed, time.perf_counter() - warm_started)
+        log.info("tokenized %d documents in %.1f s", warmed, time.perf_counter() - warm_started)
         app.state.snapshot = SearchSnapshot(index, store)
 
     def load_semantic(app: FastAPI) -> None:
@@ -128,11 +128,11 @@ def create_app(
                 else FastEmbedder(sem.model, settings.embedding_cache)
             )
         except SemanticError as error:
-            # Без векторів сервіс живе далі: keyword-режим працює, semantic дає 400.
-            log.error("семантичний пошук вимкнено: %s", error)
+            # Without vectors the service keeps running: keyword mode works, semantic returns 400.
+            log.error("semantic search disabled: %s", error)
         else:
             app.state.semantic, app.state.embedder = sem, embedder
-            log.info("вектори: %d шматків, модель %s", len(sem), sem.model)
+            log.info("vectors: %d chunks, model %s", len(sem), sem.model)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -163,7 +163,7 @@ def create_app(
             load_semantic(app)
             yield
         finally:
-            # завершення: SIGTERM -> uvicorn -> цей блок
+            # shutdown: SIGTERM -> uvicorn -> this block
             if poller is not None:
                 poller.cancel()
                 with suppress(asyncio.CancelledError):
@@ -192,7 +192,7 @@ def create_app(
     async def unexpected(request: Request, exc: Exception) -> JSONResponse:
 
         rid = getattr(request.state, "request_id", "-")
-        log.error("необроблений виняток [%s] %s", rid, request.url.path, exc_info=exc)
+        log.error("unhandled exception [%s] %s", rid, request.url.path, exc_info=exc)
         return JSONResponse({"detail": "Internal Server Error", "request_id": rid}, status_code=500)
 
     @app.get("/search", response_model=SearchResponse)
@@ -238,7 +238,7 @@ def create_app(
     def get_document(doc_id: int, snapshot: SnapshotDep) -> DocumentResponse:
         index, store = snapshot.index, snapshot.store
         if doc_id not in index.doc_ids():
-            raise HTTPException(status_code=404, detail=f"документа {doc_id} немає")
+            raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
         return DocumentResponse(
             doc_id=doc_id,
             title=store.title(doc_id),
@@ -262,7 +262,7 @@ def create_app(
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request, index: IndexDep) -> HealthResponse:
-        # Сам факт, що get_index віддав індекс, і є перевіркою; немає індексу — 503 з Depends.
+        # Getting the index at all is the check: without one, the dependency already returned 503.
         status = "ok" if len(index) > 0 else "empty"
         factory: SessionFactory | None = getattr(request.app.state, "db", None)
         if factory is None:
@@ -318,7 +318,7 @@ def create_app(
     @app.get("/doc/{doc_id}", response_class=HTMLResponse)
     def doc_page(request: Request, doc_id: int, snapshot: SnapshotDep, q: str = "") -> HTMLResponse:
         if doc_id not in snapshot.index.doc_ids():
-            raise HTTPException(status_code=404, detail=f"документа {doc_id} немає")
+            raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
         title, text = snapshot.store.title(doc_id), snapshot.store.text(doc_id)
         context = {"doc_id": doc_id, "title": title, "text": text, "q": q}
         return templates.TemplateResponse(request, "doc.html", context)

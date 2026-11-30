@@ -1,1 +1,1 @@
-"""Веб-інтерфейс до пошуку (FastAPI). Точка входу — create_app() з app.py."""
+"""Web interface for search (FastAPI). Entry point: create_app() in app.py."""

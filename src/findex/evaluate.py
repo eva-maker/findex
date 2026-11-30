@@ -13,7 +13,7 @@ class Case(TypedDict):
 
 
 def precision_at_k(titles: list[str], relevant_fragments: list[str], k: int = 5) -> float:
-    """Скільки з топ-k вважаємо правильними / k (ділимо завжди на k)."""
+    """Relevant documents in the top k divided by k (always by k)."""
     frags = [f.lower() for f in relevant_fragments]
     good = sum(any(f in t.lower() for f in frags) for t in titles[:k])
     return good / k
@@ -27,7 +27,7 @@ def main() -> None:
     cases: list[Case] = json.loads(args.queries.read_text(encoding="utf-8"))
     scorers = {"TF-IDF": TfIdf(), "BM25": BM25()}
     totals = dict.fromkeys(scorers, 0.0)
-    print("| Запит | " + " | ".join(scorers) + " |")
+    print("| Query | " + " | ".join(scorers) + " |")
     print("|---|" + "---:|" * len(scorers))
     with open_index(args.index_path) as index:
         for case in cases:
@@ -38,7 +38,7 @@ def main() -> None:
                 totals[name] += p
                 row.append(f"{p:.2f}")
             print(f"| {case['query']} | " + " | ".join(row) + " |")
-    print("| **середнє** | " + " | ".join(f"{totals[n] / len(cases):.2f}" for n in scorers) + " |")
+    print("| **mean** | " + " | ".join(f"{totals[n] / len(cases):.2f}" for n in scorers) + " |")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
-"""Побудова індексу в одному потоці, без смуги прогресу: для чистого профілю cProfile.
+"""Build the index in one thread without a progress bar, for a clean cProfile profile.
 
-Запуск: uv run python -m cProfile -o docs/index.prof scripts/profile_index.py data/raw
+Run: uv run python -m cProfile -o docs/index.prof scripts/profile_index.py data/raw
 """
 
 import sys

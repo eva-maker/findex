@@ -70,7 +70,7 @@ def test_open_index_closes_on_normal_exit(index: Index, tmp_path: Path) -> None:
     save_index(index, path)
     with open_index(path) as ix:
         assert len(ix) == 2
-    assert len(ix) == 0  # close() відпрацював
+    assert len(ix) == 0  # close() ran
 
 
 def test_open_index_closes_even_on_exception(index: Index, tmp_path: Path) -> None:
@@ -81,7 +81,7 @@ def test_open_index_closes_even_on_exception(index: Index, tmp_path: Path) -> No
         with open_index(path) as ix:
             opened.append(ix)
             raise RuntimeError("boom")
-    assert len(opened[0]) == 0  # навіть після винятку
+    assert len(opened[0]) == 0  # even after an exception
 
 
 def test_json_roundtrip(index: Index, tmp_path: Path) -> None:

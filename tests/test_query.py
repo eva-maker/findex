@@ -6,7 +6,7 @@ from findex.models import DocMeta, Index, Posting
 from findex.query import And, Not, Or, Phrase, QueryError, Term, parse
 from findex.ranking import search
 
-# дерева (парсер)
+# syntax trees (parser)
 
 
 def test_single_term() -> None:
@@ -22,7 +22,7 @@ def test_explicit_and() -> None:
 
 
 def test_and_binds_tighter_than_or() -> None:
-    # 'a OR b c' — це a OR (b AND c), а не (a OR b) AND c
+    # 'a OR b c' is a OR (b AND c), not (a OR b) AND c
     assert parse("a OR b c") == Or(Term("a"), And(Term("b"), Term("c")))
 
 
@@ -75,7 +75,7 @@ def test_bad_queries_raise_query_error(bad: str) -> None:
         parse(bad)
 
 
-# виконання
+# evaluation
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def test_parentheses_in_evaluation(index: Index) -> None:
 
 
 def test_phrase_respects_word_order(index: Index) -> None:
-    # у doc1 слова є, але в іншому порядку: loop event
+    # doc1 has the words, but in another order: loop event
     assert parse('"event loop"').evaluate(index) == {0, 3}
     assert parse('"loop event"').evaluate(index) == {1}
 

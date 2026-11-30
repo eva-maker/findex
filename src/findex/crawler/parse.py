@@ -1,4 +1,4 @@
-"""Посилання, заголовок і видимий текст зі сторінки (html.parser зі стандартної бібліотеки)."""
+"""Links, title and visible text of a page (html.parser from the standard library)."""
 
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 from findex.crawler.urls import canonicalize
 
 _SKIPPED_TAGS = frozenset({"script", "style", "noscript", "template", "head"})
-# Блокові теги розділяють слова пробілом: «<h1>Page 0</h1><p>unique» не має злипнутись у «0unique».
+# Block tags separate words: "<h1>Page 0</h1><p>unique" must not become "0unique".
 _BLOCK_TAGS = frozenset(
     {"p", "div", "br", "li", "ul", "ol", "tr", "td", "th", "table", "nav", "section", "article",
      "header", "footer", "main", "aside", "blockquote", "pre", "hr", "h1", "h2", "h3", "h4", "h5",
@@ -30,7 +30,7 @@ class _Extractor(HTMLParser):
         self._seen_links: set[str] = set()
         self._text: list[str] = []
         self._title: list[str] = []
-        self._skip_depth = 0  # скільки відкритих script/style/... зараз
+        self._skip_depth = 0  # how many script/style/... elements are open
         self._in_title = False
         self._base_taken = False
 
@@ -44,7 +44,7 @@ class _Extractor(HTMLParser):
         elif tag == "base" and not self._base_taken:
             href = dict(attrs).get("href")
             if href:
-                self.base_url = urljoin(self.base_url, href)  # сирий URL: слеш наприкінці важливий
+                self.base_url = urljoin(self.base_url, href)  # raw URL: the trailing slash matters
                 self._base_taken = True
         elif tag == "a":
             href = dict(attrs).get("href")
@@ -78,7 +78,7 @@ class _Extractor(HTMLParser):
 
 
 def parse_html(html: str, base_url: str) -> ParsedPage:
-    """Вийняти заголовок, текст і канонічні посилання (без дублів, у порядку появи)."""
+    """Extract the title, text and canonical links (deduplicated, in order of appearance)."""
     extractor = _Extractor(base_url)
     extractor.feed(html)
     extractor.close()

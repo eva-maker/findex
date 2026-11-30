@@ -1,7 +1,7 @@
-"""Властивості (Hypothesis): не окремі приклади, а твердження «для будь-якого входу».
+"""Properties (Hypothesis): not single examples but claims "for any input".
 
-Коли Hypothesis знаходить контрприклад, він сам стискає його до найменшого
-(shrinking) — тому повідомлення про помилку коротке й зрозуміле.
+When Hypothesis finds a counterexample, it shrinks it to the smallest one,
+so the failure message is short and clear.
 """
 
 import tempfile
@@ -17,16 +17,16 @@ from findex.search import merge_and, merge_not, merge_or, set_and, set_not, set_
 from findex.serialize import load_index, save_index
 from findex.tokens import tokenize
 
-# Без сурогатів (Cs): це «половинки» символів, які не можна записати в UTF-8.
+# No surrogates (Cs): they are half-characters that cannot be encoded in UTF-8.
 text_strategy = st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=200)
 
-# відсортований список унікальних doc_id — такими є реальні постінги
+# a sorted list of unique doc_ids, like real postings
 sorted_ids = st.lists(st.integers(min_value=0, max_value=200), unique=True).map(sorted)
 
 
 @st.composite
 def indexes(draw: st.DrawFn) -> Index:
-    """Випадковий, але коректний Index: відсортовані постінги, довжини > 0."""
+    """A random but valid Index: sorted postings, lengths > 0."""
     num_docs = draw(st.integers(min_value=1, max_value=5))
     with_positions = draw(st.booleans())
     terms = draw(
@@ -61,7 +61,7 @@ def snapshot(index: Index) -> tuple[dict[str, list[Posting]], list[DocMeta]]:
 @settings(max_examples=50, deadline=None)
 @given(index=indexes(), fmt=st.sampled_from([".bin", ".json"]))
 def test_property_save_load_roundtrip(index: Index, fmt: str) -> None:
-    """load(save(index)) містить рівно те саме, що й index (обидва формати)."""
+    """load(save(index)) contains exactly what index does (both formats)."""
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / f"ix{fmt}"
         save_index(index, path)
@@ -71,7 +71,7 @@ def test_property_save_load_roundtrip(index: Index, fmt: str) -> None:
 @settings(max_examples=100)
 @given(texts=st.lists(text_strategy, max_size=6))
 def test_property_postings_are_always_sorted(texts: list[str]) -> None:
-    """Для будь-яких документів списки постінгів впорядковані за doc_id без дублікатів."""
+    """For any documents, posting lists are sorted by doc_id without duplicates."""
     docs = [Document(Path(f"{i}.txt"), text) for i, text in enumerate(texts)]
     index = index_documents(docs)
     for plist in index.values():
@@ -82,7 +82,7 @@ def test_property_postings_are_always_sorted(texts: list[str]) -> None:
 
 @given(a=sorted_ids, b=sorted_ids)
 def test_property_merge_matches_set_operations(a: list[int], b: list[int]) -> None:
-    """«Оракул»: швидкий merge збігається з очевидно правильним set."""
+    """Oracle: the fast merge agrees with the obviously correct set version."""
     assert merge_and(a, b) == sorted(set(a) & set(b)) == set_and(a, b)
     assert merge_or(a, b) == sorted(set(a) | set(b)) == set_or(a, b)
     assert merge_not(a, b) == sorted(set(a) - set(b)) == set_not(a, b)
@@ -93,9 +93,9 @@ def test_property_tokens_are_never_empty(text: str) -> None:
     assert all(token != "" for token in tokenize(text))
 
 
-@example("İ")  # справжній контрприклад, який Hypothesis сам би знайшов не одразу
+@example("İ")  # a real counterexample that Hypothesis might not find quickly by itself
 @given(text=text_strategy)
 def test_property_tokenize_is_idempotent(text: str) -> None:
-    """Токенізація вже токенізованого тексту нічого не змінює."""
+    """Tokenizing already tokenized text changes nothing."""
     once = list(tokenize(text))
     assert list(tokenize(" ".join(once))) == once

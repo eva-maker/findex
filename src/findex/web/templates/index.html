@@ -2,25 +2,25 @@
 {% block title %}{% if q %}{{ q }} — {% endif %}findex{% endblock %}
 {% block content %}
 <form method="get" action="/" class="search">
-  <input type="search" name="q" value="{{ q }}" placeholder="Що шукаємо? Напр. old man AND sea" autofocus>
+  <input type="search" name="q" value="{{ q }}" placeholder="Search… e.g. old man AND sea" autofocus>
   {% if has_semantic %}
-  <select name="mode" aria-label="Режим пошуку">
-    <option value="keyword" {% if mode == "keyword" %}selected{% endif %}>За словами</option>
-    <option value="semantic" {% if mode == "semantic" %}selected{% endif %}>За змістом</option>
-    <option value="hybrid" {% if mode == "hybrid" %}selected{% endif %}>Гібрид</option>
+  <select name="mode" aria-label="Search mode">
+    <option value="keyword" {% if mode == "keyword" %}selected{% endif %}>Keywords</option>
+    <option value="semantic" {% if mode == "semantic" %}selected{% endif %}>Meaning</option>
+    <option value="hybrid" {% if mode == "hybrid" %}selected{% endif %}>Hybrid</option>
   </select>
   {% endif %}
-  <select name="scorer" aria-label="Формула релевантності">
+  <select name="scorer" aria-label="Ranking formula">
     <option value="bm25" {% if scorer == "bm25" %}selected{% endif %}>BM25</option>
     <option value="tfidf" {% if scorer == "tfidf" %}selected{% endif %}>TF-IDF</option>
   </select>
-  <button type="submit">Шукати</button>
+  <button type="submit">Search</button>
 </form>
 
 {% if error %}
-  <p class="error">Не вдалося розібрати запит: {{ error }}</p>
+  <p class="error">Could not parse the query: {{ error }}</p>
 {% elif searched %}
-  <p class="meta">Знайдено документів: {{ total }} · {{ took_ms }} мс{% if total %} · сторінка {{ page }}{% endif %}</p>
+  <p class="meta">{{ total }} documents found · {{ took_ms }} ms{% if total %} · page {{ page }}{% endif %}</p>
   {% for hit in hits %}
     <article>
       <h2><a href="/doc/{{ hit.doc_id }}?q={{ q|urlencode }}">{{ hit.title }}</a>
@@ -28,13 +28,13 @@
       <p>{{ hit.snippet|highlight }}</p>
     </article>
   {% else %}
-    <p>Нічого не знайдено.</p>
+    <p>Nothing found.</p>
   {% endfor %}
   <nav class="pages">
-    {% if page > 1 %}<a href="/?q={{ q|urlencode }}&scorer={{ scorer }}&mode={{ mode }}&page={{ page - 1 }}">← Назад</a>{% endif %}
-    {% if has_next %}<a href="/?q={{ q|urlencode }}&scorer={{ scorer }}&mode={{ mode }}&page={{ page + 1 }}">Далі →</a>{% endif %}
+    {% if page > 1 %}<a href="/?q={{ q|urlencode }}&scorer={{ scorer }}&mode={{ mode }}&page={{ page - 1 }}">← Previous</a>{% endif %}
+    {% if has_next %}<a href="/?q={{ q|urlencode }}&scorer={{ scorer }}&mode={{ mode }}&page={{ page + 1 }}">Next →</a>{% endif %}
   </nav>
 {% else %}
-  <p class="hint">Пошук по корпусу текстів: AND, OR, NOT і дужки працюють.</p>
+  <p class="hint">Full-text search: AND, OR, NOT, parentheses and "quoted phrases" are supported.</p>
 {% endif %}
 {% endblock %}

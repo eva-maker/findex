@@ -1,24 +1,24 @@
-# Етап 1: збираємо середовище з uv.lock і будуємо індекс з невеликого корпусу.
+# Stage 1: build the environment from uv.lock and index the small sample corpus.
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
 
-# Спершу лише залежності: цей шар кешується, поки не змінився uv.lock.
+# Dependencies first: this layer stays cached until uv.lock changes.
 COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN uv sync --locked --no-dev --no-install-project
 
-# Потім сам код.
+# Then the code itself.
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
-# Індекс будуємо під час збірки образу: у репозиторії його немає (*.bin у .gitignore).
+# The index is built during the image build; it is not in the repository (*.bin is ignored).
 COPY sample_corpus ./corpus
-RUN .venv/bin/findex index corpus --out index.bin --executor serial
+RUN .venv/bin/findex index corpus --out index.bin --executor serial --positions
 
-# Вектори для семантичного пошуку: модель (~90 МБ) качається тут, у збірці, а не при старті.
+# Vectors for semantic search: the model (~90 MB) is downloaded here, at build time, not at startup.
 RUN .venv/bin/findex embed index.bin --corpus corpus --out embeddings.npz --cache models
 
-# Етап 2: легкий образ без uv і без збірки.
+# Stage 2: a slim runtime image without uv or build tools.
 FROM python:3.14-slim-bookworm AS runtime
 RUN useradd --system --create-home --uid 10001 app
 WORKDIR /app
@@ -37,10 +37,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
 USER app
 EXPOSE 8000
 
-# Семантичний режим вимкнений за замовчуванням (512 МБ на Render можуть не вистачити).
-# Вмикається змінними оточення EMBEDDINGS_PATH=/app/embeddings.npz і EMBEDDING_CACHE=/app/models
-# в налаштуваннях сервісу, без зміни коду. Вектори й модель в образі вже лежать.
+# Semantic mode is off by default (512 MB on the Render free tier may not be enough).
+# Enable it with EMBEDDINGS_PATH=/app/embeddings.npz and EMBEDDING_CACHE=/app/models
+# in the service settings, no code change needed: vectors and model are already in the image.
 
-# PORT дає платформа (Render, Railway); локально — 8000. exec: щоб SIGTERM дійшов до uvicorn
-# і lifespan встиг виконати завершення.
+# PORT comes from the platform (Render, Railway); 8000 locally. exec, so SIGTERM reaches uvicorn
+# and the lifespan shutdown can run.
 CMD ["sh", "-c", "exec findex serve --host 0.0.0.0 --port ${PORT:-8000} --workers ${WEB_CONCURRENCY:-1}"]

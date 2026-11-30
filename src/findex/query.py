@@ -1,11 +1,11 @@
-"""Мова запитів: лексер, рекурсивний спуск, дерево вузлів.
+"""Query language: lexer, recursive-descent parser, syntax tree.
 
-Синтаксис:  python AND (async OR await) NOT java "event loop"
-  - слова поспіль = неявний AND
-  - AND / OR / NOT — лише ВЕЛИКИМИ літерами (щоб слово "or" можна було шукати)
-  - дужки змінюють пріоритет, "в лапках" = фраза
+Syntax:  python AND (async OR await) NOT java "event loop"
+  - adjacent words = implicit AND
+  - AND / OR / NOT only in UPPERCASE (so the word "or" can still be searched)
+  - parentheses change precedence, "quoted words" = phrase
 
-Граматика (пріоритет зростає знизу вгору):
+Grammar (precedence grows from top to bottom):
     or_expr  -> and_expr ('OR' and_expr)*
     and_expr -> not_expr (['AND'] not_expr)*
     not_expr -> 'NOT' not_expr | atom
@@ -22,14 +22,14 @@ from findex.tokens import tokenize
 
 
 class QueryError(ValueError):
-    """Запит не вдалося розібрати або виконати."""
+    """The query could not be parsed or evaluated."""
 
 
-# вузли дерева
+# syntax tree nodes
 
 
 class Node(ABC):
-    """Базовий клас: дає всім вузлам оператори &, |, ~ та спільний інтерфейс."""
+    """Base class: gives every node the &, |, ~ operators and a common interface."""
 
     def __and__(self, other: object) -> Node:
         if not isinstance(other, Node):
@@ -49,7 +49,7 @@ class Node(ABC):
 
     @abstractmethod
     def positive_terms(self) -> list[str]:
-        """Терміни, що додають бали в рейтинг (все, крім тих, що під NOT)."""
+        """Terms that contribute to the score (everything except terms under NOT)."""
         ...
 
 
@@ -71,10 +71,10 @@ class Phrase(Node):
     def evaluate(self, index: Index) -> set[int]:
         if not index.has_positions:
             raise QueryError(
-                "фразовий пошук потребує індексу з позиціями: findex index --positions"
+                "phrase search needs an index with positions: findex index --positions"
             )
 
-        # для кожного слова фрази: doc_id -> позиції в цьому документі
+        # for every word of the phrase: doc_id -> positions in that document
         per_term: list[dict[int, tuple[int, ...]]] = []
         for term in self.terms:
             if term not in index:
@@ -84,7 +84,7 @@ class Phrase(Node):
         result: set[int] = set()
         common_docs = set(per_term[0]).intersection(*per_term[1:])
         for doc_id in common_docs:
-            starts = set(per_term[0][doc_id])  # де може починатися фраза
+            starts = set(per_term[0][doc_id])  # where the phrase may start
             for offset, postings in enumerate(per_term[1:], start=1):
                 later = set(postings[doc_id])
                 starts = {s for s in starts if s + offset in later}
@@ -133,7 +133,7 @@ class Not(Node):
         return []
 
 
-# лексер
+# lexer
 
 _LEXEME_RE = re.compile(r'\s*(?:(?P<lpar>\()|(?P<rpar>\))|"(?P<phrase>[^"]*)"|(?P<word>[^\s()"]+))')
 _OPERATORS = ("AND", "OR", "NOT")
@@ -144,13 +144,13 @@ type _Kind = Literal["LPAR", "RPAR", "TERM", "PHRASE", "AND", "OR", "NOT"]
 @dataclass(frozen=True, slots=True)
 class _Token:
     kind: _Kind
-    text: str = ""  # для TERM
-    words: tuple[str, ...] = ()  # для PHRASE
+    text: str = ""  # for TERM
+    words: tuple[str, ...] = ()  # for PHRASE
 
 
 def _lex(text: str) -> list[_Token]:
-    """Рядок -> список токенів. Слова проходять через tokenize()
-    з токенізатора документів, тож запит нормалізується так само, як документи."""
+    """String -> list of tokens. Words go through the same tokenize()
+    as documents, so a query is normalized exactly like the texts."""
     text = text.strip()
     tokens: list[_Token] = []
     pos = 0
@@ -158,7 +158,7 @@ def _lex(text: str) -> list[_Token]:
         m = _LEXEME_RE.match(text, pos)
         if m is None:
             raise QueryError(
-                f"не вдалося розібрати запит біля {text[pos : pos + 12]!r} (незакриті лапки?)"
+                f"cannot parse the query near {text[pos : pos + 12]!r} (unclosed quote?)"
             )
         pos = m.end()
 
@@ -169,7 +169,7 @@ def _lex(text: str) -> list[_Token]:
         elif m["phrase"] is not None:
             words = tuple(tokenize(m["phrase"]))
             if not words:
-                raise QueryError("порожня фраза в лапках")
+                raise QueryError("empty quoted phrase")
             tokens.append(_Token("PHRASE", words=words))
         else:
             raw: str = m["word"]
@@ -185,7 +185,7 @@ def _lex(text: str) -> list[_Token]:
     return tokens
 
 
-# парсер
+# parser
 
 
 class _Parser:
@@ -203,10 +203,10 @@ class _Parser:
 
     def parse(self) -> Node:
         if not self.tokens:
-            raise QueryError("порожній запит")
+            raise QueryError("empty query")
         node = self.or_expr()
         if self.pos != len(self.tokens):
-            raise QueryError(f"зайвий елемент у запиті: {self.peek()}")
+            raise QueryError(f"unexpected token in the query: {self.peek()}")
         return node
 
     def or_expr(self) -> Node:
@@ -223,7 +223,7 @@ class _Parser:
             if kind == "AND":
                 self.advance()
                 node = And(node, self.not_expr())
-            elif kind in ("TERM", "PHRASE", "LPAR", "NOT"):  # неявний AND
+            elif kind in ("TERM", "PHRASE", "LPAR", "NOT"):  # implicit AND
                 node = And(node, self.not_expr())
             else:
                 return node
@@ -237,7 +237,7 @@ class _Parser:
     def atom(self) -> Node:
         kind = self.peek()
         if kind is None:
-            raise QueryError("запит закінчився раніше, ніж очікувалось")
+            raise QueryError("the query ended unexpectedly")
         if kind == "TERM":
             return Term(self.advance().text)
         if kind == "PHRASE":
@@ -247,10 +247,10 @@ class _Parser:
             self.advance()
             node = self.or_expr()
             if self.peek() != "RPAR":
-                raise QueryError("не закрито дужку")
+                raise QueryError("unclosed parenthesis")
             self.advance()
             return node
-        raise QueryError(f"несподіваний елемент у запиті: {kind}")
+        raise QueryError(f"unexpected token in the query: {kind}")
 
 
 def parse(query: str) -> Node:

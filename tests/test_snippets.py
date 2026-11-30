@@ -36,4 +36,4 @@ def test_works_on_normalized_text() -> None:
 def test_precision_at_k() -> None:
     titles = ["moby-dick", "emma", "moby-dick-2", "x", "y"]
     assert precision_at_k(titles, ["moby"]) == 2 / 5
-    assert precision_at_k(titles[:2], ["moby"]) == 1 / 5  # ділимо завжди на k
+    assert precision_at_k(titles[:2], ["moby"]) == 1 / 5  # always divided by k

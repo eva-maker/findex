@@ -10,7 +10,7 @@ from findex.tokens import tokenize
 
 
 class CorpusStats(TypedDict):
-    """Форма словника зі статистикою: pyright знає, які ключі й якого типу."""
+    """Shape of the statistics dict, so pyright knows the keys and their types."""
 
     doc_count: int
     token_count: int
@@ -33,7 +33,7 @@ class IndexStats(TypedDict):
 
 
 def index_stats(index: Index, top: int = 10) -> IndexStats:
-    """Статистика корпусу, але з готового індексу (без повторного читання книжок)."""
+    """Corpus statistics computed from a built index (without re-reading the texts)."""
     totals = Counter({term: sum(p.freq for p in plist) for term, plist in index.items()})
     return {
         "doc_count": index.num_docs,

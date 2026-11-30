@@ -1,4 +1,4 @@
-"""CLI через typer.testing.CliRunner: без реального терміналу й без підпроцесів."""
+"""CLI through typer.testing.CliRunner: no real terminal, no subprocesses."""
 
 import json
 import logging
@@ -11,14 +11,14 @@ from findex.cli import app
 
 runner = CliRunner()
 
-# За замовчуванням `findex index` працює на процесах; у цих тестах нас цікавить не вони,
-# а сам CLI, тому беремо цикл (запуск процесів на Windows займає секунди).
+# `findex index` uses processes by default; these tests are about the CLI itself,
+# so they use the serial loop (starting processes takes seconds on Windows).
 SERIAL = ["--executor", "serial"]
 
 
 @pytest.fixture(autouse=True)
 def _reset_findex_logger() -> None:
-    """CLI вішає handler на логер «findex»; між тестами прибираємо, щоб не накопичувались."""
+    """The CLI attaches a handler to the "findex" logger; remove it between tests so they do not pile up."""
     logger = logging.getLogger("findex")
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
@@ -63,7 +63,7 @@ def test_index_limit_takes_first_n_documents(tiny_corpus: Path, tmp_path: Path) 
 def test_index_missing_directory_is_one_line_error(tmp_path: Path) -> None:
     result = runner.invoke(app, ["index", str(tmp_path / "nope")])
     assert result.exit_code == 1
-    assert "Помилка:" in result.stderr
+    assert "Error:" in result.stderr
     assert "Traceback" not in result.output
 
 
@@ -92,8 +92,8 @@ def test_search_json_has_no_logs_in_stdout_even_with_vv(tiny_index_file: Path) -
     result = runner.invoke(app, ["-vv", "search", str(tiny_index_file), "cat", "--json"])
     assert result.exit_code == 0
     for line in result.stdout.splitlines():
-        json.loads(line)  # у stdout лише дані
-    assert "DEBUG" in result.stderr  # а діагностика — у stderr
+        json.loads(line)  # stdout holds only data
+    assert "DEBUG" in result.stderr  # and diagnostics go to stderr
 
 
 def test_search_k_limits_results(tiny_index_file: Path) -> None:
@@ -122,13 +122,13 @@ def test_search_unknown_scorer_is_rejected(tiny_index_file: Path) -> None:
 def test_search_nothing_found_is_not_an_error(tiny_index_file: Path) -> None:
     result = runner.invoke(app, ["search", str(tiny_index_file), "zebra"])
     assert result.exit_code == 0
-    assert "Нічого не знайдено" in result.stdout
+    assert "Nothing found" in result.stdout
 
 
 def test_search_missing_index_is_one_line_error(tmp_path: Path) -> None:
     result = runner.invoke(app, ["search", str(tmp_path / "nope.bin"), "cat"])
     assert result.exit_code == 1
-    assert "не знайдено" in result.stderr
+    assert "not found" in result.stderr
     assert "Traceback" not in result.output
 
 
@@ -136,14 +136,14 @@ def test_search_missing_index_is_one_line_error(tmp_path: Path) -> None:
 def test_search_bad_query_is_one_line_error(tiny_index_file: Path, bad_query: str) -> None:
     result = runner.invoke(app, ["search", str(tiny_index_file), bad_query])
     assert result.exit_code == 1
-    assert result.stderr.startswith("Помилка:")
+    assert result.stderr.startswith("Error:")
     assert "Traceback" not in result.output
 
 
 def test_stats_shows_numbers(tiny_index_file: Path) -> None:
     result = runner.invoke(app, ["stats", str(tiny_index_file), "--top", "3"])
     assert result.exit_code == 0
-    assert "Документів" in result.stdout
+    assert "Documents" in result.stdout
     assert "cat" in result.stdout
 
 

@@ -1,1 +1,1 @@
-"""Асинхронний краулер: fetch, robots.txt, черга, воркери."""
+"""Async crawler: fetch, robots.txt, queue, workers."""

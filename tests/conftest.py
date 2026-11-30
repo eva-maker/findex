@@ -1,6 +1,6 @@
-"""Спільні фікстури: маленький корпус із трьох книжок і індекс, збудований з нього.
+"""Shared fixtures: a tiny three-document corpus and indexes built from it.
 
-Усе в пам'яті або в tmp_path: без мережі й без реального корпусу з data/.
+Everything lives in memory or tmp_path: no network and no real corpus from data/.
 """
 
 from pathlib import Path
@@ -11,7 +11,7 @@ from findex.corpus import Document
 from findex.index import build_index, index_documents
 from findex.models import Index
 
-# Три «книжки» з передбачуваним вмістом. Номери doc_id = порядок за іменем файлу.
+# Three tiny books with predictable content. doc_ids follow the file name order.
 TINY_TEXTS: dict[str, str] = {
     "a.txt": "The cat sat. The cat ran.",  # cat x2, sat, ran, the x2
     "b.txt": "A dog and a cat.",  # dog, cat
@@ -21,7 +21,7 @@ TINY_TEXTS: dict[str, str] = {
 
 @pytest.fixture
 def tiny_corpus(tmp_path: Path) -> Path:
-    """Каталог із трьома .txt-файлами."""
+    """A directory with three .txt files."""
     corpus = tmp_path / "corpus"
     corpus.mkdir()
     for name, text in TINY_TEXTS.items():
@@ -36,7 +36,7 @@ def tiny_docs() -> list[Document]:
 
 @pytest.fixture
 def tiny_index(tiny_docs: list[Document]) -> Index:
-    """Індекс без позицій, збудований у пам'яті."""
+    """An in-memory index without positions."""
     return index_documents(tiny_docs)
 
 
@@ -47,7 +47,7 @@ def tiny_index_pos(tiny_docs: list[Document]) -> Index:
 
 @pytest.fixture
 def tiny_index_file(tiny_corpus: Path, tmp_path: Path) -> Path:
-    """Збережений на диск індекс з позиціями (для CLI-тестів)."""
+    """An index with positions saved to disk (for CLI tests)."""
     from findex.serialize import save_index
 
     path = tmp_path / "tiny.bin"

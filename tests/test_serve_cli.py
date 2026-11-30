@@ -1,4 +1,4 @@
-"""findex serve: перевіряємо, що CLI передає налаштування й викликає uvicorn, але сервер не стартує."""
+"""findex serve: the CLI passes settings and calls uvicorn, without starting a server."""
 
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,7 @@ def test_serve_passes_settings_to_uvicorn(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert kwargs["workers"] == 3
     import os
 
-    assert os.environ["INDEX_PATH"] == str(index_file)  # так його побачать дочірні процеси
+    assert os.environ["INDEX_PATH"] == str(index_file)  # so that child processes see it
     monkeypatch.delenv("INDEX_PATH", raising=False)
 
 
@@ -40,7 +40,7 @@ def test_serve_without_index_fails_with_one_line(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv("INDEX_PATH", raising=False)
-    monkeypatch.chdir(tmp_path)  # тут немає .env
+    monkeypatch.chdir(tmp_path)  # no .env here
     result = runner.invoke(app, ["serve"])
     assert result.exit_code == 1
     assert "INDEX_PATH" in result.output
