@@ -2,6 +2,7 @@ import pytest
 
 from findex.models import Index
 from findex.ranking import ScorerName
+from findex.store import FileStore
 from findex.web.service import run_search, run_search_baseline
 
 
@@ -11,7 +12,7 @@ from findex.web.service import run_search, run_search_baseline
 def test_run_search_same_as_baseline(
     synthetic_index: Index, query: str, scorer: ScorerName, page: int
 ) -> None:
-    fast = run_search(synthetic_index, None, query, 5, page, scorer)
+    fast = run_search(synthetic_index, FileStore(synthetic_index, None), query, 5, page, scorer)
     slow = run_search_baseline(synthetic_index, None, query, 5, page, scorer)
     assert fast.total == slow.total
     assert [h.doc_id for h in fast.hits] == [h.doc_id for h in slow.hits]

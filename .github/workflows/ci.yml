@@ -69,8 +69,16 @@ jobs:
           curl -fsS http://localhost:8000/health | tee /dev/stderr | grep -q '"database":"ok"'
           curl -fsS "http://localhost:8000/search?q=chess" | grep -q '"total"'
           curl -fsS -X POST http://localhost:8000/api/v1/documents \
-            -H 'content-type: application/json' -d '{"title":"ci","content":"smoke test document"}'
+            -H 'content-type: application/json' -d '{"title":"ci","content":"zeppelin smoke test"}'
           curl -fsS "http://localhost:8000/api/v1/documents?limit=1" | grep -q '"total":12'
+          # Two workers: whichever answers must find the new document within the sync interval.
+          for i in $(seq 10); do
+            curl -fsS "http://localhost:8000/search?q=zeppelin" | grep -q '"title":"ci"' && break
+            sleep 1
+          done
+          for i in 1 2 3 4; do
+            curl -fsS "http://localhost:8000/search?q=zeppelin" | grep -q '"title":"ci"'
+          done
 
       - name: Logs on failure
         if: failure()

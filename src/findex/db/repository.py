@@ -1,7 +1,7 @@
 """Data access: all SQL lives here, so the API layer works with plain Python objects."""
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -9,7 +9,8 @@ from sqlalchemy import case, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from findex.db.models import Document, SearchQuery
+from findex.db.models import Document, DocumentEvent, SearchQuery
+from findex.live import SourceDoc
 from findex.tokens import tokenize
 
 
@@ -25,11 +26,29 @@ def content_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+# Arbitrary constant that identifies the "documents writer" advisory lock.
+_WRITE_LOCK_ID = 0x66696E64  # "find"
+
+
+async def _serialize_writes(session: AsyncSession) -> None:
+    """Make document writes take turns until their transaction ends.
+
+    Event ids come from a sequence when the row is inserted, but transactions may commit in another
+    order. A worker that has already read event 11 would then never see event 10 committed after it.
+    Holding a transaction-level advisory lock while writing makes commit order equal to id order.
+    SQLite allows only one writer at a time anyway.
+    """
+    connection = await session.connection()
+    if connection.dialect.name == "postgresql":
+        await session.execute(select(func.pg_advisory_xact_lock(_WRITE_LOCK_ID)))
+
+
 class DocumentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def create(self, title: str, content: str, source: str = "api") -> Document:
+        await _serialize_writes(self.session)
         digest = content_hash(content)
         existing = await self.session.scalar(
             select(Document.id).where(Document.content_hash == digest)
@@ -54,6 +73,8 @@ class DocumentRepository:
                 select(Document.id).where(Document.content_hash == digest)
             )
             raise DuplicateDocumentError(existing or 0) from error
+        self.session.add(DocumentEvent(document_id=doc.id, action="added"))
+        await self.session.flush()
         return doc
 
     async def get(self, doc_id: int) -> Document | None:
@@ -67,8 +88,40 @@ class DocumentRepository:
         return rows.all(), total
 
     async def delete(self, doc_id: int) -> bool:
+        await _serialize_writes(self.session)
         result = await self.session.execute(delete(Document).where(Document.id == doc_id))
-        return bool(getattr(result, "rowcount", 0))
+        if not getattr(result, "rowcount", 0):
+            return False
+        self.session.add(DocumentEvent(document_id=doc_id, action="deleted"))
+        await self.session.flush()
+        return True
+
+    async def source_docs(self, ids: Collection[int] | None = None) -> list[SourceDoc]:
+        """Documents for the search index; all of them, or only ``ids`` that still exist."""
+        stmt = select(Document.id, Document.title, Document.content).order_by(Document.id)
+        if ids is not None:
+            if not ids:
+                return []
+            stmt = stmt.where(Document.id.in_(ids))
+        rows = await self.session.execute(stmt)
+        return [SourceDoc(row.id, row.title, row.content) for row in rows]
+
+
+class DocumentEventRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def last_id(self) -> int:
+        return await self.session.scalar(select(func.max(DocumentEvent.id))) or 0
+
+    async def since(self, after_id: int, limit: int) -> Sequence[DocumentEvent]:
+        rows = await self.session.scalars(
+            select(DocumentEvent)
+            .where(DocumentEvent.id > after_id)
+            .order_by(DocumentEvent.id)
+            .limit(limit)
+        )
+        return rows.all()
 
 
 @dataclass(frozen=True, slots=True)

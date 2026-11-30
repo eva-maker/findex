@@ -36,6 +36,9 @@ services:
     pull_policy: never  # built by the migrate service
     environment:
       DATABASE_URL: postgresql://findex:findex@db:5432/findex
+      # Build the search index from the documents table and keep it in sync with it.
+      INDEX_SOURCE: database
+      WEB_CONCURRENCY: 2  # two workers, each with its own index, synced through document_events
       LOG_LEVEL: INFO
     ports:
       - "8000:8000"
