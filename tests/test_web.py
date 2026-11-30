@@ -88,7 +88,7 @@ def test_stats(client: TestClient) -> None:
 
 
 def test_health_ok(client: TestClient) -> None:
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok", "database": "disabled"}
 
 
 def test_health_503_when_index_not_loaded(tmp_path: Path) -> None:
@@ -145,7 +145,7 @@ def test_lifespan_loads_index_once(tiny_index: Index, tiny_corpus: Path, tmp_pat
     save_index(tiny_index, index_file)
     app = create_app(make_settings(index_file, tiny_corpus))
     with TestClient(app) as live:  # with => lifespan працює
-        assert live.get("/health").json() == {"status": "ok"}
+        assert live.get("/health").json() == {"status": "ok", "database": "disabled"}
         assert live.get("/search", params={"q": "sea"}).json()["total"] == 1
 
 

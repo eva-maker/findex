@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SearchHit(BaseModel):
@@ -42,3 +44,44 @@ class StatsResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
+    database: str = Field(
+        default="disabled", description="`ok`, `unavailable`, or `disabled` when not configured."
+    )
+
+
+# --- /api/v1: documents and analytics (database-backed) ---
+
+
+class DocumentCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255, examples=["The Chess Machine"])
+    content: str = Field(min_length=1, max_length=5_000_000)
+
+
+class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    source: str
+    token_count: int
+    created_at: datetime
+
+
+class DocumentDetail(DocumentOut):
+    content: str
+
+
+class DocumentPage(BaseModel):
+    items: list[DocumentOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class QueryStatsOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    query: str
+    count: int
+    avg_took_ms: float
+    zero_result_rate: float = Field(description="Share of requests that found nothing, 0..1.")

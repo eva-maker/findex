@@ -12,12 +12,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import text
 
 from findex.corpus import read_document
+from findex.db.repository import SearchLogRepository
+from findex.db.session import SessionFactory, make_engine, make_session_factory, session_scope
 from findex.models import Index
 from findex.query import QueryError
 from findex.ranking import ScorerName
@@ -28,6 +31,7 @@ from findex.stats import IndexStats, index_stats
 from findex.vectorized import vectors_for
 from findex.web import bench_routes
 from findex.web.deps import IndexDep, SemanticDep, SettingsDep
+from findex.web.routers import analytics, documents
 from findex.web.schemas import (
     DocumentResponse,
     HealthResponse,
@@ -59,6 +63,34 @@ def _stats(index: Index) -> IndexStats:
     return index_stats(index, top=10)
 
 
+async def _log_search(
+    factory: SessionFactory, query: str, mode: str, scorer: str, total: int, took_ms: float
+) -> None:
+    """Background task: store a search for analytics. A database problem must never break search,
+    so errors are only logged."""
+    try:
+        async with session_scope(factory) as session:
+            await SearchLogRepository(session).add(query, mode, scorer, total, took_ms)
+    except Exception:
+        log.warning("could not store search query in the database", exc_info=True)
+
+
+def _schedule_search_log(
+    request: Request,
+    tasks: BackgroundTasks,
+    query: str,
+    mode: str,
+    scorer: str,
+    page: int,
+    total: int,
+    took_ms: float,
+) -> None:
+    factory: SessionFactory | None = getattr(request.app.state, "db", None)
+    # Only the first page counts as a search; further pages are pagination of the same search.
+    if factory is not None and page == 1:
+        tasks.add_task(_log_search, factory, query, mode, scorer, total, took_ms)
+
+
 def create_app(
     settings: Settings | None = None,
     embedder_factory: Callable[[], Embedder] | None = None,
@@ -82,6 +114,13 @@ def create_app(
             for meta in app.state.index.docs()
         )
         log.info("токени %d документів: %.1f с", warmed, time.perf_counter() - warm_started)
+        app.state.db = None
+        engine = None
+        if settings.database_url:
+            # The engine connects lazily: the service starts even if the database is down for now.
+            engine = make_engine(settings.database_url)
+            app.state.db = make_session_factory(engine)
+            log.info("database configured: %s", engine.url.render_as_string(hide_password=True))
         app.state.semantic = None
         app.state.embedder = None
         if settings.embeddings_path is not None:
@@ -99,13 +138,17 @@ def create_app(
                 app.state.semantic, app.state.embedder = sem, embedder
                 log.info("вектори: %d шматків, модель %s", len(sem), sem.model)
         yield
+        if engine is not None:
+            await engine.dispose()
         app.state.index.close()  # завершення: SIGTERM -> uvicorn -> цей рядок
 
-    app = FastAPI(title="findex", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="findex", version="1.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     if settings.enable_bench_routes:
         app.include_router(bench_routes.router)
+    app.include_router(documents.router)
+    app.include_router(analytics.router)
 
     @app.middleware("http")
     async def request_id(
@@ -125,6 +168,8 @@ def create_app(
 
     @app.get("/search", response_model=SearchResponse)
     def search(
+        request: Request,
+        background_tasks: BackgroundTasks,
         index: IndexDep,
         settings: SettingsDep,
         semantic: SemanticDep,
@@ -138,6 +183,9 @@ def create_app(
             result = run_search_mode(index, settings.corpus_dir, q, k, page, scorer, mode, semantic)
         except (QueryError, SemanticUnavailableError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+        _schedule_search_log(
+            request, background_tasks, q, mode, scorer, page, result.total, result.took_ms
+        )
         return SearchResponse(
             query=q,
             mode=mode,
@@ -183,13 +231,24 @@ def create_app(
         )
 
     @app.get("/health", response_model=HealthResponse)
-    def health(index: IndexDep) -> HealthResponse:
+    async def health(request: Request, index: IndexDep) -> HealthResponse:
         # Сам факт, що get_index віддав індекс, і є перевіркою; немає індексу — 503 з Depends.
-        return HealthResponse(status="ok" if len(index) > 0 else "empty")
+        status = "ok" if len(index) > 0 else "empty"
+        factory: SessionFactory | None = getattr(request.app.state, "db", None)
+        if factory is None:
+            return HealthResponse(status=status, database="disabled")
+        try:
+            async with factory() as session:
+                await session.execute(text("SELECT 1"))
+        except Exception:
+            log.warning("database health check failed", exc_info=True)
+            return HealthResponse(status=status, database="unavailable")
+        return HealthResponse(status=status, database="ok")
 
     @app.get("/", response_class=HTMLResponse)
     def home(
         request: Request,
+        background_tasks: BackgroundTasks,
         index: IndexDep,
         settings: SettingsDep,
         semantic: SemanticDep,
@@ -216,6 +275,9 @@ def create_app(
             except (QueryError, SemanticUnavailableError) as error:
                 context["error"] = str(error)
             else:
+                _schedule_search_log(
+                    request, background_tasks, q, mode, scorer, page, result.total, result.took_ms
+                )
                 context.update(
                     total=result.total,
                     took_ms=round(result.took_ms, 1),

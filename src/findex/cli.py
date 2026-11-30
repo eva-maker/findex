@@ -16,6 +16,7 @@ from rich.live import Live
 from rich.progress import Progress
 from rich.table import Table
 from rich.text import Text
+from sqlalchemy.exc import SQLAlchemyError
 
 from findex.corpus import list_document_paths, read_document, unpack_jsonl
 from findex.crawler.crawl import DEFAULT_CONTACT, CrawlStats, make_user_agent
@@ -503,3 +504,52 @@ def serve_command(
         fail("вкажіть --index або змінну оточення INDEX_PATH")
     # factory=True: uvicorn сам викличе create_app() у кожному процесі.
     uvicorn.run("findex.web.app:create_app", factory=True, host=host, port=port, workers=workers)
+
+
+db_app = typer.Typer(
+    help="Database commands (needs DATABASE_URL; run `alembic upgrade head` first)."
+)
+app.add_typer(db_app, name="db")
+
+
+async def _import_corpus(url: str, paths: list[Path]) -> tuple[int, int]:
+    from findex.db.repository import DocumentRepository, DuplicateDocumentError
+    from findex.db.session import make_engine, make_session_factory, session_scope
+
+    engine = make_engine(url)
+    added = skipped = 0
+    try:
+        factory = make_session_factory(engine)
+        async with session_scope(factory) as session:
+            repo = DocumentRepository(session)
+            for path in paths:
+                try:
+                    await repo.create(path.stem, read_document(path), source="corpus")
+                except DuplicateDocumentError:
+                    skipped += 1
+                else:
+                    added += 1
+    finally:
+        await engine.dispose()
+    return added, skipped
+
+
+@db_app.command("import")
+def db_import_command(
+    corpus_dir: Annotated[Path, typer.Argument(help="Directory with .txt files.")],
+    database_url: Annotated[
+        str | None,
+        typer.Option("--database-url", envvar="DATABASE_URL", help="PostgreSQL connection URL."),
+    ] = None,
+) -> None:
+    """Import .txt files into the documents table. Already imported texts are skipped."""
+    if not database_url:
+        fail("set --database-url or the DATABASE_URL environment variable")
+    if not corpus_dir.is_dir():
+        fail(f"directory not found: {corpus_dir}")
+    paths = list_document_paths(corpus_dir)
+    try:
+        added, skipped = asyncio.run(_import_corpus(database_url, paths))
+    except (OSError, SQLAlchemyError) as error:
+        fail(f"database error: {error}")
+    err.print(f"imported {added} documents, skipped {skipped} duplicates")

@@ -4,7 +4,7 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
 
 # Спершу лише залежності: цей шар кешується, поки не змінився uv.lock.
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN uv sync --locked --no-dev --no-install-project
 
 # Потім сам код.
@@ -27,6 +27,9 @@ COPY --from=builder /app/index.bin ./index.bin
 COPY --from=builder /app/embeddings.npz ./embeddings.npz
 COPY --from=builder /app/models ./models
 COPY --from=builder /app/corpus ./corpus
+# Migrations: `alembic upgrade head` runs from /app (docker-compose does it in the `migrate` service).
+COPY alembic.ini ./
+COPY migrations ./migrations
 ENV PATH="/app/.venv/bin:$PATH" \
     INDEX_PATH=/app/index.bin \
     CORPUS_DIR=/app/corpus \
