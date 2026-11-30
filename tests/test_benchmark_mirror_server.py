@@ -1,4 +1,4 @@
-"""Сайт-дзеркало для бенчмарку: локальний сервер на вільному порту, без виходу в інтернет."""
+"""The benchmark mirror site: a local server on a free port, no internet access."""
 
 import http.client
 import json
@@ -36,14 +36,16 @@ def test_pages_robots_and_stats(base_url: str) -> None:
     assert get(base_url + "/p/999")[0] == 404
     assert "Disallow: /private/" in get(base_url + "/robots.txt")[1]
     stats = json.loads(get(base_url + "/__stats")[1])
-    assert stats["requests"] == 2 and stats["max_in_flight"] >= 1  # robots і stats не рахуються
+    assert (
+        stats["requests"] == 2 and stats["max_in_flight"] >= 1
+    )  # robots and stats are not counted
     assert stats["cpu"] >= 0
 
 
 def test_injected_faults_happen_once(base_url: str) -> None:
     status, _, headers = get(base_url + "/p/17")
     assert (status, headers["Retry-After"]) == (429, "1")
-    assert get(base_url + "/p/17")[0] == 200  # другий раз уже нормально
+    assert get(base_url + "/p/17")[0] == 200  # the second time it works
     assert [get(base_url + "/p/23")[0] for _ in range(3)] == [503, 503, 200]
 
 

@@ -1,4 +1,4 @@
-"""Merge-алгоритми по відсортованих списках і їхня «еталонна» версія через set."""
+"""Merge algorithms over sorted lists and their reference version built on sets."""
 
 from collections.abc import Callable
 
@@ -74,7 +74,7 @@ def test_merge_agrees_with_set_on_an_example(
     ("query", "expected"),
     [
         ("cat", [0, 1]),
-        ("cat dog", [1]),  # неявний AND
+        ("cat dog", [1]),  # implicit AND
         ("sat OR dog", [0, 1]),
         ("cat NOT dog", [0]),
         ("zebra", []),

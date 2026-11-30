@@ -22,8 +22,8 @@ def _strip_boilerplate(text: str) -> str:
 
 
 def read_document(path: Path) -> str:
-    """Прочитати один файл і зрізати службовий текст Gutenberg.
-    Потрібна окремо, щоб пошук міг дістати текст для сніпета."""
+    """Read one file and strip the Project Gutenberg boilerplate.
+    Separate so that search can fetch a text for a snippet."""
     return _strip_boilerplate(Path(path).read_text(encoding="utf-8"))
 
 
@@ -34,7 +34,7 @@ class Document:
 
 
 def list_document_paths(corpus_dir: Path) -> list[Path]:
-    """Усі .txt у каталозі в стабільному (відсортованому) порядку: від нього залежить doc_id."""
+    """All .txt files in a directory, in a stable (sorted) order: doc_ids depend on it."""
     return sorted(corpus_dir.glob("*.txt"))
 
 
@@ -48,7 +48,7 @@ def iter_documents_with_meta(corpus_dir: Path) -> Iterator[Document]:
 
 
 def iter_jsonl_documents(jsonl_path: Path) -> Iterator[Document]:
-    """Сторінки краулера: один JSON-рядок = одна сторінка. Читаємо потоком, по рядку."""
+    """Crawler pages: one JSON line = one page. Streamed line by line."""
     with Path(jsonl_path).open(encoding="utf-8") as file:
         for number, line in enumerate(file):
             if line.strip():
@@ -62,7 +62,7 @@ def iter_jsonl_documents(jsonl_path: Path) -> Iterator[Document]:
 
 
 def page_filename(number: int, url: str) -> str:
-    """Ім'я файла для сторінки: порядковий номер + скорочена адреса, напр. ``0007-p-7.txt``."""
+    """File name for a page: sequence number + shortened URL, e.g. ``0007-p-7.txt``."""
     from urllib.parse import urlsplit
 
     parts = urlsplit(url)
@@ -71,10 +71,10 @@ def page_filename(number: int, url: str) -> str:
 
 
 def unpack_jsonl(jsonl_path: Path, dest_dir: Path) -> int:
-    """Розкласти JSONL по .txt-файлах, щоб решта findex (індекс, сніпети) працювала як раніше.
+    """Unpack JSONL into .txt files, so the rest of findex (index, snippets) works unchanged.
 
-    Стирає лише власні файли ``NNNN-*.txt`` з минулого розпакування й пише ``urls.tsv``
-    (файл -> адреса). Повертає кількість сторінок.
+    Removes only its own ``NNNN-*.txt`` files from a previous run and writes ``urls.tsv``
+    (file -> URL). Returns the number of pages.
     """
     dest_dir.mkdir(parents=True, exist_ok=True)
     for old in dest_dir.glob("[0-9][0-9][0-9][0-9]-*.txt"):
@@ -96,7 +96,7 @@ def unpack_jsonl(jsonl_path: Path, dest_dir: Path) -> int:
 
 
 def iter_documents(corpus: Path) -> Iterator[str]:
-    """Тексти документів: з каталогу .txt або з JSONL краулера."""
+    """Document texts: from a directory of .txt files or from crawler JSONL."""
     corpus = Path(corpus)
     if corpus.is_file():
         for doc in iter_jsonl_documents(corpus):

@@ -10,41 +10,41 @@ class Posting:
     freq: int
     positions: tuple[
         int, ...
-    ] = ()  # позиції токенів у документі (лише якщо індекс збудовано з --positions)
+    ] = ()  # token positions in the document (only for indexes built with --positions)
 
 
 @dataclass(frozen=True, slots=True)
 class DocMeta:
     doc_id: int
     path: Path
-    length: int  # кількість токенів у документі
+    length: int  # number of tokens in the document
 
 
 class Index(Mapping[str, list[Posting]]):
     def __init__(self, postings: dict[str, list[Posting]], doc_meta: dict[int, DocMeta]) -> None:
-        # dict(...) а не сам defaultdict: у defaultdict звернення до неіснуючого
-        # ключа тихо СТВОРЮЄ порожній запис замість KeyError, і індекс "псується".
+        # dict(...) rather than the defaultdict itself: reading a missing key from a
+        # defaultdict silently CREATES an empty entry instead of KeyError and corrupts the index.
         self._postings = dict(postings)
         self._doc_meta = dict(doc_meta)
 
-    # Mapping визначає __eq__ за вмістом, через що клас став би нехешованим,
-    # а lru_cache потребує хешованих аргументів. Порівнюємо за ідентичністю.
+    # Mapping defines __eq__ by content, which would make the class unhashable,
+    # but lru_cache needs hashable arguments. Compare by identity instead.
     def __eq__(self, other: object) -> bool:
         return self is other
 
     def __hash__(self) -> int:
         return object.__hash__(self)
 
-    # протокол контейнера
+    # container protocol
 
     def __len__(self) -> int:
-        return len(self._postings)  # len(index) = кількість термінів
+        return len(self._postings)  # len(index) = number of terms
 
     def __contains__(self, term: object) -> bool:
         return term in self._postings  # "python" in index
 
     def __getitem__(self, term: str) -> list[Posting]:
-        return self._postings[term]  # index["python"]; немає терміна -> KeyError
+        return self._postings[term]  # index["python"]; unknown term -> KeyError
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._postings)  # for term in index
@@ -52,7 +52,7 @@ class Index(Mapping[str, list[Posting]]):
     def __repr__(self) -> str:
         return f"Index(terms={len(self):_}, docs={self.num_docs:_})"
 
-    # обчислювані атрибути
+    # computed attributes
 
     @property
     def num_docs(self) -> int:
@@ -66,7 +66,7 @@ class Index(Mapping[str, list[Posting]]):
 
     @functools.cached_property
     def has_positions(self) -> bool:
-        """Чи збудовано індекс з позиціями токенів (потрібні для фраз)."""
+        """Whether the index stores token positions (needed for phrase queries)."""
         for plist in self._postings.values():
             return bool(plist[0].positions)
         return False
@@ -75,7 +75,7 @@ class Index(Mapping[str, list[Posting]]):
         return self._doc_meta[doc_id].length
 
     def df(self, term: str) -> int:
-        """Document frequency: у скількох документах є цей термін."""
+        """Document frequency: in how many documents the term occurs."""
         return len(self._postings.get(term, ()))
 
     def doc(self, doc_id: int) -> DocMeta:
@@ -88,7 +88,7 @@ class Index(Mapping[str, list[Posting]]):
         return set(self._doc_meta)
 
     def close(self) -> None:
-        """Звільнити пам'ять. Викликається з open_index при виході з with."""
+        """Free memory. Called by open_index when leaving the with block."""
         self._postings = {}
         self._doc_meta = {}
         self.__dict__.pop("avg_doc_length", None)

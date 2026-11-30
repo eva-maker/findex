@@ -1,4 +1,4 @@
-"""Запуск краулера «до файлу»: стрімінговий запис JSON-рядків, без накопичення сторінок у пам'яті."""
+"""Running the crawler into a file: JSON lines are streamed, pages never pile up in memory."""
 
 import asyncio
 import json
@@ -25,7 +25,7 @@ class CrawlSettings:
 
 
 def page_to_line(page: Page) -> str:
-    """Один рядок JSONL. ensure_ascii=False: кирилиця лишається читабельною у файлі."""
+    """One JSONL line. ensure_ascii=False: non-ASCII text stays readable in the file."""
     return json.dumps(asdict(page), ensure_ascii=False)
 
 
@@ -36,11 +36,11 @@ async def run_crawl(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> int:
-    """Обійти сайт і писати кожну сторінку у ``out_path`` одразу, як вона надійшла.
+    """Crawl a site and write every page to ``out_path`` as soon as it arrives.
 
-    Запис іде через ``asyncio.to_thread``: файловий ввід-вивід блокуючий, і цикл подій не
-    повинен його чекати. Файл скидається на диск після кожного рядка, тож ``tail -f`` бачить
-    сторінки під час обходу, а не в кінці. Повертає кількість записаних сторінок.
+    Writes go through ``asyncio.to_thread``: file I/O is blocking, and the event loop
+    must not wait for it. The file is flushed after every line, so ``tail -f`` sees
+    pages during the crawl, not at the end. Returns the number of pages written.
     """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     written = 0

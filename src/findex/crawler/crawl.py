@@ -1,18 +1,18 @@
-"""Асинхронний краулер: черга адрес, воркери в TaskGroup, ліміти, ввічливість.
+"""Async crawler: URL queue, workers in a TaskGroup, limits, politeness.
 
-Схема:
+Flow:
 
-    seeds -> frontier (Queue) -> N воркерів -> fetch -> parse -> нові адреси -> frontier
-                                                  \\-> out (Queue) -> async-генератор crawl() -> Page
+    seeds -> frontier (Queue) -> N workers -> fetch -> parse -> new URLs -> frontier
+                                                  \\-> out (Queue) -> async generator crawl() -> Page
 
-* Один семафор на ВСІ запити (``concurrency``) і окремий на кожен хост (``per_host``). Порядок
-  захоплення завжди однаковий (хост -> пауза -> глобальний), тож взаємного блокування нема.
-* Між стартами запитів до одного хоста минає щонайменше ``delay`` секунд
-  (або Crawl-delay з robots.txt, якщо він більший).
-* ``seen`` не дає поставити в чергу одну канонічну адресу двічі.
-* Воркерів удвічі більше за ``concurrency``: воркер, що чекає на ліміт хоста, не займає
-  «місце» в загальному ліміті, його тримає лише семафор.
-* Токенізації й індексації тут нема: вони йдуть поза циклом подій (див. ``findex index``).
+* One semaphore for ALL requests (``concurrency``) and one per host (``per_host``). They are
+  always acquired in the same order (host -> delay -> global), so there is no deadlock.
+* At least ``delay`` seconds pass between the starts of requests to one host
+  (or the robots.txt Crawl-delay, if larger).
+* ``seen`` keeps the same canonical URL from being queued twice.
+* There are twice as many workers as ``concurrency``: a worker waiting for a host limit does
+  not take a slot of the global limit; only the semaphore does.
+* No tokenization or indexing here: they run outside the event loop (see ``findex index``).
 """
 
 import asyncio
@@ -33,13 +33,13 @@ from findex.crawler.robots import RobotsCache
 from findex.crawler.urls import canonicalize, host_of, in_allowed_domains, looks_like_page
 
 log = logging.getLogger(__name__)
-access = logging.getLogger(__name__ + ".access")  # один рядок на кожен URL -> crawl.log
+access = logging.getLogger(__name__ + ".access")  # one line per URL -> crawl.log
 
 DEFAULT_CONTACT = "https://github.com/eva-maker/findex"
 
 
 def make_user_agent(contact: str = DEFAULT_CONTACT, version: str = "0.6") -> str:
-    """Чесний User-Agent: хто ми і куди писати, якщо краулер заважає."""
+    """An honest User-Agent: who we are and whom to contact if the crawler causes trouble."""
     return f"findex-crawler/{version} (+{contact})"
 
 
@@ -53,15 +53,15 @@ class Page:
 
 @dataclass(slots=True)
 class CrawlStats:
-    """Лічильники для живого екрана; краулер оновлює їх, хтось зовні читає."""
+    """Counters for the live display; the crawler updates them, the caller reads them."""
 
-    fetched: int = 0  # сторінок віддано споживачу
-    errors: int = 0  # URL, що не вдалося завантажити (після всіх повторів)
-    retries: int = 0  # скільки зайвих спроб було (429, 5xx, таймаут)
-    robots_skipped: int = 0  # заборонено robots.txt
-    in_flight: int = 0  # запитів, що чекають відповіді просто зараз
-    queue_depth: int = 0  # адрес у черзі
-    seen: int = 0  # скільки різних адрес бачили
+    fetched: int = 0  # pages handed to the consumer
+    errors: int = 0  # URLs that failed (after all retries)
+    retries: int = 0  # extra attempts (429, 5xx, timeout)
+    robots_skipped: int = 0  # disallowed by robots.txt
+    in_flight: int = 0  # requests waiting for a response right now
+    queue_depth: int = 0  # URLs in the queue
+    seen: int = 0  # distinct URLs seen
     started: float = field(default_factory=time.perf_counter)
 
     @property
@@ -74,7 +74,7 @@ class CrawlStats:
 
 
 class Limiter:
-    """Глобальний семафор + семафор на хост + мінімальна пауза між стартами запитів до хоста."""
+    """Global semaphore + per-host semaphore + minimum delay between request starts per host."""
 
     def __init__(self, concurrency: int, per_host: int, delay: float) -> None:
         self._global = asyncio.Semaphore(concurrency)
@@ -85,7 +85,7 @@ class Limiter:
         self._next_start: dict[str, float] = {}
 
     def set_host_delay(self, host: str, delay: float) -> None:
-        """Пауза для хоста: більша з налаштованої і з robots.txt (Crawl-delay)."""
+        """Delay for a host: the larger of the configured one and the robots.txt Crawl-delay."""
         self._host_delay[host] = max(self._delay, delay)
 
     async def _pause(self, host: str) -> None:
@@ -94,7 +94,7 @@ class Limiter:
         start = max(now, self._next_start.get(host, 0.0))
         self._next_start[host] = start + self._host_delay.get(host, self._delay)
         if start > now:
-            await asyncio.sleep(start - now)  # саме asyncio.sleep: цикл у цей час вільний
+            await asyncio.sleep(start - now)  # asyncio.sleep: the event loop stays free meanwhile
 
     @asynccontextmanager
     async def slot(self, host: str) -> AsyncGenerator[None]:
@@ -131,18 +131,18 @@ async def crawl(
     stats: CrawlStats | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncGenerator[Page]:
-    """Обійти сайт від ``seeds`` і віддавати сторінки по одній, щойно вони завантажені.
+    """Crawl a site from ``seeds`` and yield pages one by one as soon as they are fetched.
 
-    Закінчується, коли віддано ``max_pages`` сторінок або черга вичерпана. Якщо споживач
-    кинув ітерацію раніше (``break``), воркери скасовуються, а клієнт закривається.
+    Stops after ``max_pages`` pages or when the queue is exhausted. If the consumer stops
+    iterating early (``break``), workers are cancelled and the client is closed.
     """
     if max_pages < 1 or concurrency < 1 or per_host < 1:
-        raise ValueError("max_pages, concurrency і per_host мають бути не менше 1")
+        raise ValueError("max_pages, concurrency and per_host must be at least 1")
     stats = stats if stats is not None else CrawlStats()
     agent = user_agent or make_user_agent()
 
     start_urls = [c for seed in seeds if (c := canonicalize(seed)) is not None]
-    # Без явного списку лишаємось на хостах початкових адрес (піддомени — лише якщо дозволено явно).
+    # Without an explicit list, stay on the seed hosts (subdomains only if explicitly allowed).
     subdomains = bool(allowed_domains)
     domains = (
         set(allowed_domains)
@@ -162,9 +162,9 @@ async def crawl(
 
     limiter = Limiter(concurrency, per_host, delay)
 
-    # Створення клієнта дороге: читаються сертифікати для TLS, перевіряються змінні середовища
-    # з проксі. На моєму ПК TLS-контекст блокував цикл на ~0,76 с, а решта конструктора ще
-    # ~0,1 с (обидва випадки спіймав asyncio debug). Тож клієнта будуємо у потоці.
+    # Creating the client is expensive: TLS certificates are loaded and proxy environment
+    # variables are checked. Measured with asyncio debug: the TLS context blocked the loop for
+    # ~0.76 s and the rest of the constructor for ~0.1 s. So the client is built in a thread.
     def make_client() -> httpx.AsyncClient:
         verify: ssl.SSLContext | bool = (
             True if transport is not None else httpx.create_ssl_context()
@@ -175,13 +175,13 @@ async def crawl(
             follow_redirects=True,
             max_redirects=5,
             transport=transport,
-            timeout=None,  # таймаути рахує asyncio.timeout у fetch
+            timeout=None,  # timeouts are handled by asyncio.timeout in fetch
         )
 
     built = time.perf_counter()
     client = await asyncio.to_thread(make_client)
     log.info(
-        "HTTP-клієнт створено за %.0f мс (у потоці, цикл вільний)",
+        "HTTP client created in %.0f ms (in a thread, the event loop stays free)",
         (time.perf_counter() - built) * 1000,
     )
 
@@ -210,12 +210,12 @@ async def crawl(
                 return
 
             final = canonicalize(result.final_url) or url
-            if final != url:  # редірект: запам'ятовуємо й кінцеву адресу
+            if final != url:  # redirect: remember the final URL too
                 if final in seen or not in_allowed_domains(final, domains, subdomains=subdomains):
                     return
                 seen.add(final)
-            # Відносні посилання розв'язуємо від справжньої адреси (зі слешем), а не від канонічної:
-            # «/docs/» + «a.html» = «/docs/a.html», а «/docs» + «a.html» = «/a.html».
+            # Relative links are resolved against the real URL (with its slash), not the canonical one:
+            # "/docs/" + "a.html" = "/docs/a.html", but "/docs" + "a.html" = "/a.html".
             parsed = parse_html(result.body, result.final_url)
             for link in parsed.links:
                 if (
@@ -240,15 +240,15 @@ async def crawl(
                     frontier.task_done()
 
         async def finish() -> None:
-            await frontier.join()  # черга порожня й жодна адреса не в обробці
+            await frontier.join()  # the queue is empty and no URL is being processed
             out.put_nowait(None)
 
         async def supervise() -> None:
-            """Воркери живуть у TaskGroup: помилка одного скасовує решту й підіймається нагору.
+            """Workers live in a TaskGroup: one failure cancels the rest and propagates.
 
-            Сама TaskGroup відкрита не в генераторі, а в окремій задачі: `yield` усередині
-            `async with TaskGroup` ламається, коли споживач просто кидає ітерацію (aclose
-            кидає GeneratorExit у групу, і та пакує його в ExceptionGroup).
+            The TaskGroup is opened in a separate task, not in the generator: `yield` inside
+            `async with TaskGroup` breaks when the consumer simply stops iterating (aclose
+            throws GeneratorExit into the group, which wraps it in an ExceptionGroup).
             """
             try:
                 async with asyncio.TaskGroup() as group:
@@ -256,7 +256,7 @@ async def crawl(
                         group.create_task(worker())
                     group.create_task(finish())
             finally:
-                out.put_nowait(None)  # хай що сталося, розбудити споживача
+                out.put_nowait(None)  # whatever happened, wake up the consumer
 
         runner = asyncio.create_task(supervise())
         try:
@@ -265,7 +265,7 @@ async def crawl(
                 yield page
                 if stats.fetched >= max_pages:
                     break
-        finally:  # зупинка: на max_pages, на break споживача чи після помилки воркера
+        finally:  # shutdown: on max_pages, on the consumer's break, or after a worker error
             runner.cancel()
             await asyncio.wait([runner])
         if runner.done() and not runner.cancelled() and (error := runner.exception()) is not None:

@@ -1,7 +1,7 @@
-"""Семантичний пошук без справжньої моделі: «підроблений» embedder зі словником значень.
+"""Semantic search without a real model: a fake embedder backed by a dictionary.
 
-Так тести швидкі, детерміновані й не качають 90 МБ; перевіряємо нашу логіку
-(шматки, косинус, RRF, API), а не якість all-MiniLM-L6-v2 — її міряє evaluate_modes.
+Tests stay fast and deterministic and do not download 90 MB; they check our logic
+(chunks, cosine, RRF, API), not the quality of all-MiniLM-L6-v2 (benchmarks/search_quality.py measures that).
 """
 
 from collections.abc import Iterator, Sequence
@@ -27,7 +27,7 @@ from findex.tokens import tokenize
 from findex.web.app import create_app
 from findex.web.settings import Settings
 
-# Слова-синоніми мають спільну «координату» — як близькі слова в справжньої моделі.
+# Synonyms share a coordinate, like related words in a real model.
 CONCEPTS = {"cat": 0, "feline": 0, "kitten": 0, "dog": 1, "canine": 1, "sea": 2, "ocean": 2}
 
 
@@ -56,14 +56,14 @@ def test_chunk_spans_cover_text_in_pieces() -> None:
 
 
 def test_semantic_finds_document_without_shared_words(sem: SemanticIndex) -> None:
-    # У жодному документі немає слова «feline» чи «ocean» — лише синоніми.
+    # No document contains "feline" or "ocean", only their synonyms.
     assert [h.doc_id for h in semantic_rank(sem, FakeEmbedder(), "feline")][:2] == [0, 1]
     assert semantic_rank(sem, FakeEmbedder(), "ocean")[0].doc_id == 2
 
 
 def test_semantic_rank_limit_and_unknown_words(sem: SemanticIndex) -> None:
     assert len(semantic_rank(sem, FakeEmbedder(), "feline", k=1)) == 1
-    # запит без відомих моделі слів: нульовий вектор, але без падіння й NaN
+    # a query with no words known to the model: a zero vector, but no crash and no NaN
     hits = semantic_rank(sem, FakeEmbedder(), "zzz")
     assert len(hits) == 3
     assert all(h.score == 0.0 for h in hits)
@@ -91,7 +91,7 @@ def test_rrf_values_and_tie_break() -> None:
     fused = dict(rrf([[1, 2, 3], [3, 1]], k=60))
     assert fused[1] == pytest.approx(1 / 61 + 1 / 62)
     assert fused[3] == pytest.approx(1 / 63 + 1 / 61)
-    # 1 і 3 мають різні оцінки; рівні оцінки — за doc_id
+    # 1 and 3 have different scores; ties are ordered by doc_id
     assert [d for d, _ in rrf([[5, 4]])] == [5, 4]
     assert [d for d, _ in rrf([[5], [4]])] == [4, 5]
 
@@ -104,7 +104,7 @@ def test_keyword_query() -> None:
 
 
 def make_settings(tmp_path: Path, corpus: Path, **extra: Path) -> Settings:
-    # _env_file=None: тест не залежить від .env розробника
+    # _env_file=None: tests must not depend on a developer's .env
     return Settings(_env_file=None, index_path=tmp_path / "x.bin", corpus_dir=corpus, **extra)  # pyright: ignore[reportCallIssue]
 
 
@@ -116,7 +116,7 @@ def client(
     sem.save(tmp_path / "e.npz")
     settings = make_settings(tmp_path, tiny_corpus, embeddings_path=tmp_path / "e.npz")
     app = create_app(settings, embedder_factory=FakeEmbedder)
-    with TestClient(app) as test_client:  # with: щоб відпрацював lifespan (завантаження)
+    with TestClient(app) as test_client:  # with: so that lifespan (loading) runs
         yield test_client
 
 
@@ -124,7 +124,7 @@ def test_api_semantic_mode(client: TestClient) -> None:
     body = client.get("/search", params={"q": "feline", "mode": "semantic"}).json()
     assert body["mode"] == "semantic"
     assert body["results"][0]["title"] in {"a", "b"}
-    assert body["results"][0]["snippet"]  # сніпет — найкращий шматок
+    assert body["results"][0]["snippet"]  # the snippet is the best chunk
 
 
 def test_api_semantic_scores_are_cosines(client: TestClient) -> None:
@@ -133,8 +133,8 @@ def test_api_semantic_scores_are_cosines(client: TestClient) -> None:
         for h in client.get("/search", params={"q": "feline", "mode": "semantic"}).json()["results"]
     ]
     assert scores == sorted(scores, reverse=True)
-    assert scores[0] == pytest.approx(1.0, abs=1e-5)  # документ a: самі «кішки»
-    assert scores[1] == pytest.approx(0.707107, abs=1e-5)  # b: кішка + собака
+    assert scores[0] == pytest.approx(1.0, abs=1e-5)  # document a: only cats
+    assert scores[1] == pytest.approx(0.707107, abs=1e-5)  # b: cat + dog
 
 
 def test_api_hybrid_mode_ranks_both_signals(client: TestClient) -> None:
@@ -160,8 +160,8 @@ def test_api_semantic_without_embeddings_is_400(
     with TestClient(create_app(make_settings(tmp_path, tiny_corpus))) as test_client:
         response = test_client.get("/search", params={"q": "cat", "mode": "semantic"})
         assert response.status_code == 400
-        assert "вектор" in response.json()["detail"]
-        assert 'name="mode"' not in test_client.get("/").text  # перемикача без векторів немає
+        assert "vectors" in response.json()["detail"]
+        assert 'name="mode"' not in test_client.get("/").text  # no mode switch without vectors
 
 
 def test_home_page_with_vectors(client: TestClient) -> None:

@@ -1,7 +1,7 @@
-"""Повільні перевірки на справжньому корпусі (20 книг Gutenberg).
+"""Slow checks on the real corpus (20 Gutenberg books).
 
-Каталог data/raw не потрапляє в git, тому на CI ці тести просто пропускаються.
-Локально: `uv run pytest -m slow`; без них: `uv run pytest -m "not slow"`.
+data/raw is not in git, so CI skips these tests.
+Locally: `uv run pytest -m slow`; without them: `uv run pytest -m "not slow"`.
 """
 
 from pathlib import Path
@@ -15,14 +15,16 @@ CORPUS = Path("data/raw")
 
 pytestmark = [
     pytest.mark.slow,
-    pytest.mark.skipif(not CORPUS.is_dir(), reason="немає data/raw (корпус не в репозиторії)"),
+    pytest.mark.skipif(
+        not CORPUS.is_dir(), reason="no data/raw (the corpus is not in the repository)"
+    ),
 ]
 
 
 def test_numbers_from_the_readme() -> None:
     index = build_index(CORPUS)
     assert index.num_docs == 20
-    assert len(index) == 57_901  # унікальних термінів
+    assert len(index) == 57_901  # unique terms
     assert sum(p.freq for p in index["the"]) == 84_084
 
 

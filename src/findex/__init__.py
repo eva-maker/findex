@@ -1,1 +1,1 @@
-"""findex — міні-пошуковик по текстовому корпусу."""
+"""findex: a small search engine for text corpora."""

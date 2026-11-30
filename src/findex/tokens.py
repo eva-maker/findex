@@ -8,10 +8,10 @@ from numpy.typing import NDArray
 _APOSTROPHE_VARIANTS = ("\u2018", "\u2019", "\u201b", "\u2032")
 
 
-# Літера = будь-яка літера Unicode АБО комбінівний діакритичний знак (U+0300–U+036F).
-# Другий варіант потрібен, бо .lower() для «İ» (турецька I з крапкою) дає
-# «i» + комбінівну крапку U+0307: без нього токен розвалювався б при повторній
-# токенізації. Це контрприклад до властивості ідемпотентності (tests/test_properties.py).
+# A letter is any Unicode letter OR a combining diacritical mark (U+0300–U+036F).
+# The second option is needed because .lower() of "İ" (Turkish dotted I) gives
+# "i" + combining dot U+0307: without it the token would fall apart when tokenized
+# again. A counterexample found by the idempotence property test (tests/test_properties.py).
 _LETTER = r"(?:[^\W\d_]|[\u0300-\u036f])"
 
 _TOKEN_RE = re.compile(
@@ -31,12 +31,12 @@ def _normalize(text: str) -> str:
 
 
 def normalize_text(text: str) -> str:
-    """Той самий нормалізований текст, на якому працює tokenize()."""
+    """The same normalized text that tokenize() works on."""
     return _normalize(text)
 
 
 def token_spans(text: str) -> Iterator[tuple[str, int, int]]:
-    """(токен, початок, кінець) для УЖЕ нормалізованого тексту."""
+    """(token, start, end) for ALREADY normalized text."""
     for match in _TOKEN_RE.finditer(text):
         yield match.group().lower(), match.start(), match.end()
 

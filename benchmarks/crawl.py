@@ -1,18 +1,18 @@
-"""Бенчмарк краулера: той самий seed і max_pages, різна concurrency.
+"""Crawler benchmark: same seed and max_pages, different concurrency.
 
-Для кожного запуску піднімається СВІЖИЙ локальний сервер (src/findex/mirror_server.py, окремий
-процес: нічого не ділить із краулером, лічильники збоїв починаються з нуля), а краулер
-працює в окремому підпроцесі: пік RSS чистий, без накопичення від попередніх запусків.
-Кожна точка міряється ``--repeat`` разів (3), у таблицю йде медіана.
+Every run starts a FRESH local server (benchmarks/mirror_server.py, a separate
+process: shares nothing with the crawler, fault counters start from zero), and the crawler
+runs in its own subprocess, so peak RSS is clean, with nothing left from earlier runs.
+Every point is measured ``--repeat`` times (3); the table shows the median.
 
-    uv run python -m benchmarks.crawl                 # вимірювання + таблиця
+    uv run python -m benchmarks.crawl                 # measure + table
     uv run python -m benchmarks.crawl --render docs/benchmarks/bench_crawl.json
 
-Три групи рядків:
-  A. per_host = concurrency, пауза 0: чиста швидкість циклу подій (concurrency 1, 5, 20);
-  B. concurrency 20, але per_host 2, пауза 0: що коштує ліміт на хост;
-  C. concurrency 20, per_host 2, пауза 0.1 с: «ввічливий» режим.
-Сервер має штучну затримку відповіді (імітація мережі) і вмикає збої (--faults).
+Three groups of rows:
+  A. per_host = concurrency, delay 0: raw event-loop speed (concurrency 1, 5, 20);
+  B. concurrency 20 but per_host 2, delay 0: the cost of a per-host limit;
+  C. concurrency 20, per_host 2, delay 0.1 s: polite mode.
+The server adds an artificial response delay (simulated network) and injects faults (--faults).
 """
 
 import argparse
@@ -42,10 +42,10 @@ class RunResult(TypedDict):
     retries: int
     robots_skipped: int
     rss_mb: float | None
-    cpu: float  # CPU-секунд краулера за обхід (process_time)
+    cpu: float  # crawler CPU seconds per crawl (process_time)
     server_requests: int
     server_max_in_flight: int
-    server_cpu: float  # CPU-секунд сервера за обхід
+    server_cpu: float  # server CPU seconds per crawl
 
 
 class Row(TypedDict):
@@ -72,7 +72,7 @@ def grid(concurrencies: Sequence[int]) -> list[Point]:
     return points
 
 
-# ---------- дитина: один обхід у чистому процесі ----------
+# ---------- child: one crawl in a clean process ----------
 
 
 def child_main(args: argparse.Namespace) -> int:
@@ -103,7 +103,7 @@ def child_main(args: argparse.Namespace) -> int:
     return 0
 
 
-# ---------- батько: сервер + дитина ----------
+# ---------- parent: server + child ----------
 
 
 def one_run(
@@ -176,14 +176,14 @@ def median(values: Sequence[float]) -> float:
 def render(rows: list[Row], meta: dict[str, str | int | float]) -> str:
     lines = [
         f"Python {meta['python']}, {meta['platform']}, CPU: {meta['cpu']}. "
-        f"Сайт: локальне дзеркало на {meta['pages_on_site']} сторінок, штучна затримка "
-        f"відповіді {float(meta['latency']) * 1000:.0f} мс, max_pages = {meta['max_pages']}, "
-        f"повторів: {meta['repeat']} (у таблиці медіана). Keep-alive на сервері: "
-        f"{meta.get('keepalive', 'ні')}.",
+        f"Site: local mirror with {meta['pages_on_site']} pages, artificial response "
+        f"delay {float(meta['latency']) * 1000:.0f} ms, max_pages = {meta['max_pages']}, "
+        f"repeats: {meta['repeat']} (median in the table). Server keep-alive: "
+        f"{meta.get('keepalive', 'no')}.",
         "",
-        "| Група | Concurrency | Per-host | Пауза, с | Сторінок | Wall, с | Стор/с | "
-        "Помилок | Повторів | Пік RSS, МБ | Макс. одночасних на сервері "
-        "| CPU краулера, с | CPU сервера, с |",
+        "| Group | Concurrency | Per-host | Delay, s | Pages | Wall, s | Pages/s | "
+        "Errors | Retries | Peak RSS, MB | Max concurrent on server "
+        "| Crawler CPU, s | Server CPU, s |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in rows:
@@ -217,7 +217,7 @@ def parent_main(args: argparse.Namespace) -> int:
         for i in range(args.repeat):
             print(
                 f"  {point.label}: concurrency={point.concurrency} per_host={point.per_host} "
-                f"delay={point.delay:g}  повтор {i + 1}/{args.repeat}",
+                f"delay={point.delay:g}  repeat {i + 1}/{args.repeat}",
                 file=sys.stderr,
                 flush=True,
             )
@@ -241,20 +241,20 @@ def parent_main(args: argparse.Namespace) -> int:
         "latency": args.latency,
         "max_pages": args.max_pages,
         "repeat": args.repeat,
-        "keepalive": "так (HTTP/1.1)"
+        "keepalive": "yes (HTTP/1.1)"
         if args.keepalive
-        else "ні (HTTP/1.0, нове з'єднання на запит)",
+        else "no (HTTP/1.0, a new connection per request)",
     }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"meta": meta, "rows": rows}, indent=2), encoding="utf-8")
     print(render(rows, meta))
-    print(f"\nСирі дані: {out}", file=sys.stderr)
+    print(f"\nRaw data: {out}", file=sys.stderr)
     return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Бенчмарк краулера на локальному дзеркалі.")
+    parser = argparse.ArgumentParser(description="Crawler benchmark against a local mirror site.")
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--concurrency", type=int, help=argparse.SUPPRESS)
@@ -266,10 +266,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--site-pages", type=int, default=400)
     parser.add_argument("--latency", type=float, default=0.05)
     parser.add_argument(
-        "--keepalive", action="store_true", help="сервер тримає з'єднання (HTTP/1.1)"
+        "--keepalive", action="store_true", help="the server keeps connections alive (HTTP/1.1)"
     )
     parser.add_argument("--out", default="docs/benchmarks/bench_crawl.json")
-    parser.add_argument("--render", help="надрукувати таблицю з готового JSON і вийти")
+    parser.add_argument("--render", help="print the table from an existing JSON file and exit")
     args = parser.parse_args(argv)
     return child_main(args) if args.child else parent_main(args)
 

@@ -1,4 +1,4 @@
-"""Збереження/завантаження: round-trip у двох форматах і поведінка при поламаних файлах."""
+"""Save/load: round trip in both formats and behaviour on broken files."""
 
 import pickle
 from pathlib import Path
@@ -12,8 +12,8 @@ from findex.serialize import IndexLoadError, load_index, save_index
 def snapshot(
     index: Index,
 ) -> tuple[dict[str, list[tuple[int, int, tuple[int, ...]]]], list[object]]:
-    """Index порівнюється за ідентичністю (потрібно для lru_cache), тому
-    для порівняння «чи той самий вміст» робимо звичайний знімок."""
+    """Index compares by identity (needed for lru_cache), so content
+    equality is checked on a plain-data snapshot."""
     postings = {t: [(p.doc_id, p.freq, p.positions) for p in pl] for t, pl in index.items()}
     return postings, list(index.docs())
 
@@ -35,7 +35,7 @@ def test_roundtrip_keeps_positions(tiny_index_pos: Index, tmp_path: Path, suffix
 
 
 def test_missing_file_is_index_load_error(tmp_path: Path) -> None:
-    with pytest.raises(IndexLoadError, match="не знайдено"):
+    with pytest.raises(IndexLoadError, match="not found"):
         load_index(tmp_path / "nope.bin")
 
 
@@ -43,7 +43,7 @@ def test_missing_file_is_index_load_error(tmp_path: Path) -> None:
 def test_garbage_file_is_index_load_error(tmp_path: Path, suffix: str) -> None:
     path = tmp_path / f"broken{suffix}"
     path.write_bytes(b"this is definitely not an index")
-    with pytest.raises(IndexLoadError, match="пошкоджений"):
+    with pytest.raises(IndexLoadError, match="corrupted"):
         load_index(path)
 
 

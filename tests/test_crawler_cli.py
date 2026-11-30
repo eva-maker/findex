@@ -1,4 +1,4 @@
-"""findex crawl: стрімінговий запис JSONL, crawl.log, зв'язок з iter_documents і findex index."""
+"""findex crawl: streaming JSONL output, crawl.log, integration with iter_documents and findex index."""
 
 import asyncio
 import json
@@ -61,7 +61,7 @@ def test_run_crawl_writes_one_json_line_per_page(tmp_path: Path) -> None:
     assert set(records[0]) == {"url", "title", "text", "fetched_at"}
     home = next(r for r in records if r["url"] == "http://e.com/")
     assert home["title"] == "Головна"
-    assert "Привіт" in out.read_text(encoding="utf-8")  # кирилиця не перетворена на \uXXXX
+    assert "Привіт" in out.read_text(encoding="utf-8")  # non-ASCII text is not escaped as \uXXXX
 
 
 def test_lines_appear_while_the_crawl_is_still_running(tmp_path: Path) -> None:
@@ -75,7 +75,7 @@ def test_lines_appear_while_the_crawl_is_still_running(tmp_path: Path) -> None:
             return httpx.Response(200, html=page_html("Home", "x", "/slow"))
         await asyncio.sleep(
             0.2
-        )  # поки «повільна» сторінка вантажиться, головна вже має бути у файлі
+        )  # while the slow page is loading, the home page must already be in the file
         seen_lines_during_crawl.append(len(out.read_text(encoding="utf-8").splitlines()))
         return httpx.Response(200, html=page_html("Slow", "y"))
 
@@ -94,10 +94,10 @@ def test_crawl_command_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
          "--max-pages", "10", "-c", "3"],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
-    assert "Зібрано 3 сторінок" in result.stdout
+    assert "Fetched 3 pages" in result.stdout
     assert len(out.read_text(encoding="utf-8").splitlines()) == 3
     lines = [ln for ln in log.read_text(encoding="utf-8").splitlines() if "status=" in ln]
-    assert len(lines) == 3  # по рядку на URL (рядок про robots.txt не рахуємо)
+    assert len(lines) == 3  # one line per URL (the robots.txt line is not counted)
     assert all("status=200" in line and "bytes=" in line and "attempts=1" in line for line in lines)
 
 
@@ -114,7 +114,7 @@ def test_crawl_command_logs_failures(tmp_path: Path, monkeypatch: pytest.MonkeyP
               "--delay", "0"],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
-    assert "помилок: 1" in result.stdout
+    assert "errors: 1" in result.stdout
     text = log.read_text(encoding="utf-8")
     assert "http://e.com/gone status=404" in text and "error=http_404" in text
 
@@ -122,7 +122,7 @@ def test_crawl_command_logs_failures(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_crawl_command_rejects_non_http_seed() -> None:
     result = runner.invoke(app, ["crawl", "ftp://x/y"])
     assert result.exit_code == 1
-    assert "не http(s)-адреса" in result.output
+    assert "not an http(s) URL" in result.output
 
 
 def test_iter_documents_reads_jsonl_and_directories(tmp_path: Path, tiny_corpus: Path) -> None:
@@ -136,7 +136,7 @@ def test_iter_documents_reads_jsonl_and_directories(tmp_path: Path, tiny_corpus:
     texts = list(iter_documents(out))
     assert len(texts) == 3 and any("zebra" in t for t in texts)
     assert [d.path.name for d in iter_jsonl_documents(out)][0].startswith("0000-")
-    assert len(list(iter_documents(tiny_corpus))) == 3  # каталог працює як і раніше
+    assert len(list(iter_documents(tiny_corpus))) == 3  # directories still work as before
 
 
 def test_page_filename_and_unpack(tmp_path: Path) -> None:
@@ -153,8 +153,8 @@ def test_page_filename_and_unpack(tmp_path: Path) -> None:
     (dest / "0099-stale.txt").write_text("old", encoding="utf-8")
     (dest / "notes.txt").write_text("not mine", encoding="utf-8")
     assert unpack_jsonl(jsonl, dest) == 1
-    assert not (dest / "0099-stale.txt").exists()  # наші старі файли прибрано
-    assert (dest / "notes.txt").exists()  # чужі лишаються
+    assert not (dest / "0099-stale.txt").exists()  # our old files are removed
+    assert (dest / "notes.txt").exists()  # other files stay
     assert (dest / "0000-a.txt").read_text(encoding="utf-8") == "T\n\nhello world\n"
     assert (dest / "urls.tsv").read_text(encoding="utf-8") == "0000-a.txt\thttp://e.com/a\n"
 
@@ -174,7 +174,7 @@ def test_index_command_accepts_crawl_jsonl_and_search_finds_page(tmp_path: Path)
     found = runner.invoke(app, ["search", str(index_path), "banana", "--json"])
     assert found.exit_code == 0, found.output
     titles = {json.loads(line)["title"] for line in found.stdout.splitlines()}
-    assert len(titles) == 2  # alpha і beta
+    assert len(titles) == 2  # alpha and beta
 
 
 def test_render_stats_shows_counters() -> None:
@@ -182,4 +182,4 @@ def test_render_stats_shows_counters() -> None:
     console = Console(record=True, width=80)
     console.print(render_stats(stats, 100))
     text = console.export_text()
-    assert "5 / 100" in text and "Помилок" in text and "9 (бачили 20)" in text
+    assert "5 / 100" in text and "Errors" in text and "9 (seen 20)" in text

@@ -7,7 +7,7 @@ import httpx
 
 ROUTES: dict[str, str] = {
     "def  (/search)": "/search?q={q}&k=10",
-    "async def + блокуючий код": "/_bench/search-async?q={q}",
+    "async def + blocking code": "/_bench/search-async?q={q}",
     "async def + to_thread": "/_bench/search-to-thread?q={q}",
 }
 
@@ -15,10 +15,10 @@ ROUTES: dict[str, str] = {
 async def one_round(
     client: httpx.AsyncClient, url: str, n: int
 ) -> tuple[float, list[float], float]:
-    """n запитів одночасно: (загальний час, час кожного запиту, час /health), у секундах.
+    """n concurrent requests: (total time, time of each request, /health time), in seconds.
 
-    /health — «сторонній» запит, який приходить, коли пошуки вже в роботі. Якщо маршрут блокує
-    цикл подій, навіть цей найлегший запит стоїть у черзі за всіма пошуками.
+    /health is an unrelated request that arrives while searches are running. If a route blocks
+    the event loop, even this lightest request waits behind all the searches.
     """
 
     async def timed_get() -> float:
@@ -43,13 +43,13 @@ async def one_round(
 
 async def main_async(base: str, query: str, n: int, repeat: int) -> None:
     print(
-        f"| Маршрут | {n} запитів одночасно, загалом (с) | p50 запиту (с) | найповільніший (с) | /health під навантаженням (с) |"
+        f"| Route | {n} concurrent requests, total (s) | p50 request (s) | slowest (s) | /health under load (s) |"
     )
     print("|---|---|---|---|---|")
     async with httpx.AsyncClient(base_url=base, timeout=120) as client:
         for name, template in ROUTES.items():
             url = template.format(q=query)
-            await one_round(client, url, 2)  # розігрів: перший запит прогріває кеші
+            await one_round(client, url, 2)  # warm-up: the first request warms the caches
             rounds = [await one_round(client, url, n) for _ in range(repeat)]
             wall = statistics.median(total for total, _, _ in rounds)
             lat = [x for _, latencies, _ in rounds for x in latencies]
@@ -64,7 +64,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="http://127.0.0.1:8000")
     parser.add_argument("--query", default="chess")
-    parser.add_argument("-n", type=int, default=20, help="скільки запитів одночасно")
+    parser.add_argument("-n", type=int, default=20, help="number of concurrent requests")
     parser.add_argument("--repeat", type=int, default=5)
     args = parser.parse_args()
     asyncio.run(main_async(args.base, args.query, args.n, args.repeat))

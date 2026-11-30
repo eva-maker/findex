@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     corpus_dir: Path | None = None
     log_level: str = "INFO"
     enable_bench_routes: bool = False
-    # Семантичний пошук увімкнено, лише якщо задано файл векторів (див. `findex embed`).
+    # Semantic search is enabled only when a vectors file is set (see `findex embed`).
     embeddings_path: Path | None = None
     embedding_cache: Path | None = None
     # PostgreSQL connection string. Without it the /api/v1 document and analytics endpoints answer 503.

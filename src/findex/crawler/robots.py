@@ -1,10 +1,10 @@
-"""robots.txt: окремо для кожного хоста, з кешем.
+"""robots.txt: per host, cached.
 
-Поведінка:
-  * 2xx — розбираємо правила (urllib.robotparser);
-  * 4xx (немає файла) — дозволено все;
-  * 5xx, таймаут, збій мережі — ВОЛІМО НЕ ПОЛІЗТИ: вважаємо, що заборонено все (так робить і Google);
-  * ``Crawl-delay`` віддаємо краулеру як мінімальну паузу між запитами до хоста.
+Behaviour:
+  * 2xx: parse the rules (urllib.robotparser);
+  * 4xx (no file): everything is allowed;
+  * 5xx, timeout, network failure: better safe than sorry, everything is disallowed (Google does the same);
+  * ``Crawl-delay`` is passed to the crawler as the minimum delay between requests to the host.
 """
 
 import asyncio
@@ -26,7 +26,7 @@ type SlotFactory = Callable[[str], AbstractAsyncContextManager[None]]
 
 @dataclass(slots=True)
 class _Rules:
-    parser: RobotFileParser | None  # None — доступу немає, заборонено все
+    parser: RobotFileParser | None  # None: robots.txt unavailable, everything is disallowed
     allow_all: bool = False
 
 
@@ -47,7 +47,7 @@ class RobotsCache:
         self._backoff_base = backoff_base
         self._rules: dict[str, _Rules] = {}
         self._locks: dict[str, asyncio.Lock] = {}
-        self.fetches = 0  # скільки разів справді завантажували robots.txt (для тестів і звіту)
+        self.fetches = 0  # how many times robots.txt was actually fetched (for tests and reports)
 
     async def _load(self, url: str) -> _Rules:
         host = host_of(url)
@@ -65,12 +65,14 @@ class RobotsCache:
         if result.ok and result.body is not None:
             parser = RobotFileParser()
             parser.parse(result.body.splitlines())
-            log.info("robots %s: правила завантажено", host)
+            log.info("robots %s: rules loaded", host)
             return _Rules(parser)
         if result.status is not None and 400 <= result.status < 500:
-            log.info("robots %s: файла немає (HTTP %d) — дозволено все", host, result.status)
+            log.info("robots %s: no file (HTTP %d), everything allowed", host, result.status)
             return _Rules(None, allow_all=True)
-        log.warning("robots %s: недоступний (%s) — вважаю, що заборонено все", host, result.error)
+        log.warning(
+            "robots %s: unavailable (%s), treating everything as disallowed", host, result.error
+        )
         return _Rules(None)
 
     async def _rules_for(self, url: str) -> _Rules:
@@ -79,7 +81,7 @@ class RobotsCache:
         if cached is not None:
             return cached
         lock = self._locks.setdefault(host, asyncio.Lock())
-        async with lock:  # решта задач цього хоста чекають, а не качають robots.txt вдруге
+        async with lock:  # other tasks for this host wait instead of fetching robots.txt again
             cached = self._rules.get(host)
             if cached is None:
                 cached = await self._load(url)
@@ -93,7 +95,7 @@ class RobotsCache:
         return rules.parser is not None and rules.parser.can_fetch(self._agent, url)
 
     async def crawl_delay(self, url: str) -> float:
-        """Crawl-delay для нашого User-Agent, секунд; 0, якщо не вказано."""
+        """Crawl-delay for our User-Agent in seconds; 0 if not set."""
         rules = await self._rules_for(url)
         if rules.parser is None:
             return 0.0

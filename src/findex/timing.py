@@ -7,11 +7,11 @@ log = logging.getLogger(__name__)
 
 
 def timed[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
-    """Логує, скільки тривала функція (навіть якщо вона кинула виняток).
+    """Log how long a function took (even if it raised).
 
-    [**P, R] — generic із синтаксисом PEP 695: P — це «список параметрів»
-    обгорнутої функції, R — її результат. Завдяки цьому pyright знає, що
-    після @timed сигнатура функції не змінилась.
+    [**P, R] is a PEP 695 generic: P is the "parameter list"
+    of the wrapped function, R is its result. Thanks to this pyright knows
+    that @timed keeps the function signature.
     """
 
     @functools.wraps(fn)

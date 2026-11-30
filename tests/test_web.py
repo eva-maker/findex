@@ -1,4 +1,4 @@
-"""Тести веб-шару: TestClient + dependency_overrides, без справжнього файлу індексу."""
+"""Web layer tests: TestClient + dependency_overrides, no real index file."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,7 +16,7 @@ from findex.web.settings import Settings
 
 
 def make_settings(index_path: Path, corpus_dir: Path | None = None, **extra: bool) -> Settings:
-    # _env_file=None: тест не повинен залежати від .env розробника
+    # _env_file=None: tests must not depend on a developer's .env
     return Settings(_env_file=None, index_path=index_path, corpus_dir=corpus_dir, **extra)  # pyright: ignore[reportCallIssue]
 
 
@@ -27,7 +27,7 @@ def file_snapshot(index: Index, corpus_dir: Path | None) -> SearchSnapshot:
 @pytest.fixture
 def client(tiny_index: Index, tiny_corpus: Path, tmp_path: Path) -> Iterator[TestClient]:
     app = create_app(make_settings(tmp_path / "unused.bin", tiny_corpus))
-    # Підміна залежності: маршрути отримують крихітний індекс, файл з диска не потрібен.
+    # Dependency override: routes get the tiny index, no file on disk needed.
     app.dependency_overrides[get_snapshot] = lambda: file_snapshot(tiny_index, tiny_corpus)
     yield TestClient(app)
 
@@ -37,7 +37,7 @@ def test_search_ok(client: TestClient) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["query"] == "cat"
-    assert body["total"] == 2  # a.txt і b.txt
+    assert body["total"] == 2  # a.txt and b.txt
     assert {hit["title"] for hit in body["results"]} == {"a", "b"}
     assert "cat" in body["results"][0]["snippet"]
     assert "\x00" not in body["results"][0]["snippet"]
@@ -98,7 +98,7 @@ def test_health_ok(client: TestClient) -> None:
 
 
 def test_health_503_when_index_not_loaded(tmp_path: Path) -> None:
-    # Без `with` lifespan не запускається, індексу в app.state немає.
+    # Without `with` lifespan does not run, so there is no index in app.state.
     app = create_app(make_settings(tmp_path / "unused.bin"))
     response = TestClient(app).get("/health")
     assert response.status_code == 503
@@ -118,7 +118,7 @@ def test_unexpected_error_is_clean_500(tiny_index: Index, tmp_path: Path) -> Non
     app = create_app(make_settings(tmp_path / "unused.bin", tmp_path / "no_such_dir"))
     missing = tmp_path / "no_such_dir"
     app.dependency_overrides[get_snapshot] = lambda: file_snapshot(tiny_index, missing)
-    # Каталог корпусу відсутній -> FileNotFoundError усередині маршруту: це «несподіваний» виняток.
+    # The corpus directory is missing -> FileNotFoundError inside the route: an unexpected exception.
     response = TestClient(app, raise_server_exceptions=False).get("/docs/0")
     assert response.status_code == 500
     body = response.json()
@@ -138,7 +138,7 @@ def test_html_home_and_highlight(client: TestClient) -> None:
 def test_html_bad_query_shows_error(client: TestClient) -> None:
     page = client.get("/", params={"q": "cat AND ("})
     assert page.status_code == 200
-    assert "Не вдалося розібрати запит" in page.text
+    assert "Could not parse the query" in page.text
 
 
 def test_html_document_page(client: TestClient) -> None:
@@ -151,7 +151,7 @@ def test_lifespan_loads_index_once(tiny_index: Index, tiny_corpus: Path, tmp_pat
     index_file = tmp_path / "index.bin"
     save_index(tiny_index, index_file)
     app = create_app(make_settings(index_file, tiny_corpus))
-    with TestClient(app) as live:  # with => lifespan працює
+    with TestClient(app) as live:  # with => lifespan runs
         assert live.get("/health").json() == {"status": "ok", "database": "disabled"}
         assert live.get("/search", params={"q": "sea"}).json()["total"] == 1
 

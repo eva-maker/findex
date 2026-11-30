@@ -1,15 +1,15 @@
-"""Семантичний і гібридний пошук.
+"""Semantic and hybrid search.
 
-Ідея: кожен шматок тексту (~150 слів) перетворюємо на вектор-«відбиток змісту».
-Запит теж стає вектором; близькі за змістом тексти мають близькі вектори,
-навіть якщо спільних слів у них немає («car» ~ «automobile»).
+Idea: every text chunk (~150 words) becomes a vector, a "fingerprint of meaning".
+The query becomes a vector too; texts with similar meaning have similar vectors
+even without shared words ("car" ~ "automobile").
 
-Вектори нормуємо до довжини 1, тому косинусна схожість = звичайний добуток:
-оцінки всіх шматків одним рядком `vectors @ query_vec` (матриця n×384 на вектор 384).
+Vectors are normalized to length 1, so cosine similarity is a dot product:
+all chunk scores in one line, `vectors @ query_vec` (an n×384 matrix times a 384 vector).
 
-Гібрид зливає два списки (BM25 і семантичний) через Reciprocal Rank Fusion:
-оцінка = Σ 1/(k + місце у списку). Складати самі оцінки не можна — BM25 і косинус
-живуть у різних шкалах, а місця порівнювані.
+Hybrid search merges two lists (BM25 and semantic) with Reciprocal Rank Fusion:
+score = Σ 1/(k + rank). The scores themselves cannot be added: BM25 and cosine
+live on different scales, while ranks are comparable.
 """
 
 import re
@@ -35,11 +35,11 @@ Matrix = NDArray[np.float32]
 
 
 class SemanticError(Exception):
-    """Семантичний пошук недоступний або файл векторів зіпсований."""
+    """Semantic search is unavailable or the vectors file is broken."""
 
 
 class Embedder(Protocol):
-    """Усе, що вміє перетворити тексти на нормовані вектори float32 [n, d]."""
+    """Anything that turns texts into normalized float32 vectors [n, d]."""
 
     def embed(self, texts: Sequence[str]) -> Matrix: ...
 
@@ -51,13 +51,13 @@ def _normalize_rows(matrix: NDArray[np.floating]) -> Matrix:
 
 
 class FastEmbedder:
-    """all-MiniLM-L6-v2 через ONNX (fastembed): без PyTorch, образ у рази легший."""
+    """all-MiniLM-L6-v2 via ONNX (fastembed): no PyTorch, a much lighter image."""
 
     def __init__(self, model: str = DEFAULT_MODEL, cache_dir: Path | None = None) -> None:
         try:
             from fastembed import TextEmbedding
-        except ImportError as error:  # pragma: no cover - залежить від оточення
-            raise SemanticError("встанови fastembed: uv add fastembed") from error
+        except ImportError as error:  # pragma: no cover - depends on the environment
+            raise SemanticError("install fastembed: uv add fastembed") from error
         self.model_name = model
         self._model = TextEmbedding(
             model_name=model, cache_dir=str(cache_dir) if cache_dir else None
@@ -69,7 +69,7 @@ class FastEmbedder:
 
 
 def chunk_spans(text: str, words: int = CHUNK_WORDS) -> list[tuple[int, int]]:
-    """Нарізати текст на шматки по `words` слів. Повертає символьні межі (start, end)."""
+    """Split text into chunks of `words` words. Returns character offsets (start, end)."""
     spans = [m.span() for m in _WORD_RE.finditer(text)]
     return [
         (spans[i][0], spans[min(i + words, len(spans)) - 1][1]) for i in range(0, len(spans), words)
@@ -78,9 +78,9 @@ def chunk_spans(text: str, words: int = CHUNK_WORDS) -> list[tuple[int, int]]:
 
 @dataclass(frozen=True, slots=True)
 class SemanticIndex:
-    vectors: Matrix  # [n_chunks, dim], рядки нормовані
-    chunk_doc: NDArray[np.int32]  # doc_id кожного шматка
-    starts: NDArray[np.int32]  # межі шматка в normalize_text(read_document(...))
+    vectors: Matrix  # [n_chunks, dim], rows normalized
+    chunk_doc: NDArray[np.int32]  # doc_id of every chunk
+    starts: NDArray[np.int32]  # chunk offsets in normalize_text(read_document(...))
     ends: NDArray[np.int32]
     model: str
 
@@ -110,7 +110,7 @@ class SemanticIndex:
                     model=str(data["model"]),
                 )
         except (OSError, KeyError, ValueError) as error:
-            raise SemanticError(f"не вдалося прочитати вектори {path}: {error}") from error
+            raise SemanticError(f"cannot read vectors {path}: {error}") from error
 
 
 def build_semantic_index(
@@ -134,7 +134,7 @@ def build_semantic_index(
             starts.append(start)
             ends.append(end)
     if not texts:
-        raise SemanticError("у корпусі немає тексту для векторів")
+        raise SemanticError("the corpus has no text to embed")
     parts = [embedder.embed(texts[i : i + batch]) for i in range(0, len(texts), batch)]
     return SemanticIndex(
         vectors=np.vstack(parts),
@@ -149,17 +149,17 @@ def build_semantic_index(
 class SemanticHit:
     doc_id: int
     score: float
-    chunk: int  # індекс найкращого шматка документа
+    chunk: int  # index of the document's best chunk
 
 
 def semantic_rank(
     sem: SemanticIndex, embedder: Embedder, query: str, k: int | None = None
 ) -> list[SemanticHit]:
-    """Документи за схожістю їхнього найкращого шматка до запиту (найкращі — першими)."""
+    """Documents ranked by the similarity of their best chunk to the query (best first)."""
     query_vec = embedder.embed([query])[0]
-    sims = sem.vectors @ query_vec  # косинус: вектори вже нормовані
+    sims = sem.vectors @ query_vec  # cosine: vectors are already normalized
     best: dict[int, SemanticHit] = {}
-    # від найсхожішого шматка: перша зустріч документа і є його найкращий шматок
+    # from the most similar chunk: a document's first occurrence is its best chunk
     for chunk in np.argsort(-sims, kind="stable").tolist():
         doc_id = int(sem.chunk_doc[chunk])
         if doc_id not in best:
@@ -170,7 +170,7 @@ def semantic_rank(
 
 
 def rrf(rankings: Sequence[Sequence[int]], k: int = RRF_K) -> list[tuple[int, float]]:
-    """Reciprocal Rank Fusion. Рівні оцінки впорядковуємо за doc_id (детермінізм)."""
+    """Reciprocal Rank Fusion. Ties are ordered by doc_id (deterministic)."""
     scores: dict[int, float] = {}
     for ranking in rankings:
         for rank, doc_id in enumerate(ranking, start=1):
@@ -179,15 +179,15 @@ def rrf(rankings: Sequence[Sequence[int]], k: int = RRF_K) -> list[tuple[int, fl
 
 
 def keyword_query(query: str) -> str:
-    """Запит природною мовою -> OR із його слів, щоб BM25-частина гібрида не вимагала AND.
+    """Natural-language query -> OR of its words, so the BM25 half of hybrid search does not require AND.
 
-    Якщо людина сама написала оператори, лапки чи дужки — лишаємо як є."""
+    If the user wrote operators, quotes or parentheses, the query is kept as is."""
     if _OPERATORS.search(query):
         return query
     return " OR ".join(dict.fromkeys(tokenize(query)))
 
 
 def chunk_text(sem: SemanticIndex, chunk: int, text: str, limit: int = 240) -> str:
-    """Текст найкращого шматка (для сніпета), обрізаний до `limit` символів."""
+    """Text of the best chunk (for a snippet), cut to `limit` characters."""
     piece = text[int(sem.starts[chunk]) : int(sem.ends[chunk])]
     return piece if len(piece) <= limit else piece[:limit].rsplit(" ", 1)[0] + "…"

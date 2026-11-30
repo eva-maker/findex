@@ -22,7 +22,7 @@ class Scorer(Protocol):
 
 @dataclass(frozen=True)
 class TfIdf:
-    """вага = (1 + log tf) * log(N / df)"""
+    """weight = (1 + log tf) * log(N / df)"""
 
     def __call__(self, term: str, posting: Posting, index: Index) -> float:
         idf = math.log(index.num_docs / index.df(term))
@@ -32,7 +32,7 @@ class TfIdf:
 
 @dataclass(frozen=True)
 class BM25:
-    """TF-IDF з насиченням TF (k1) і штрафом за довжину документа (b)."""
+    """TF-IDF with TF saturation (k1) and document length normalization (b)."""
 
     k1: float = 1.5
     b: float = 0.75
@@ -54,8 +54,8 @@ DEFAULT_SCORER: Final[Scorer] = BM25()
 
 @dataclass(frozen=True, order=True)
 class SearchResult:
-    # order=True порівнює поля по черзі, зверху вниз, тому score — першим:
-    # тоді sorted(results) / max(results) впорядковують за релевантністю.
+    # order=True compares fields top to bottom, so score comes first:
+    # then sorted(results) / max(results) order by relevance.
     score: float
     doc_id: int
     title: str
@@ -66,8 +66,8 @@ class SearchResult:
 
 @functools.lru_cache(maxsize=256)
 def matching_ids(index: Index, query: str) -> tuple[tuple[str, ...], frozenset[int]]:
-    """Boolean-частина пошуку, закешована. Повертає незмінні tuple/frozenset:
-    кеш віддає один і той самий об'єкт усім, тож його не можна було б мутувати."""
+    """The boolean part of search, cached. Returns immutable tuple/frozenset:
+    the cache hands the same object to every caller, so it must not be mutable."""
     tree = parse(query)
     return tuple(tree.positive_terms()), frozenset(tree.evaluate(index))
 
@@ -79,26 +79,26 @@ def search(
     scorer: Scorer = DEFAULT_SCORER,
     k: int = 10,
 ) -> list[SearchResult]:
-    """Спершу query language визначає, які документи ПІДХОДЯТЬ (Boolean),
-    потім scorer впорядковує їх за релевантністю."""
+    """First the query language decides which documents MATCH (boolean),
+    then the scorer orders them by relevance."""
     hits_before = matching_ids.cache_info().hits
     terms, matched = matching_ids(index, query)
     cache_hit = matching_ids.cache_info().hits > hits_before
-    log.debug("запит %r: кеш %s", query, "HIT" if cache_hit else "miss")
+    log.debug("query %r: cache %s", query, "HIT" if cache_hit else "miss")
 
     scores: defaultdict[int, float] = defaultdict(float)
-    for term in set(terms):  # терміни під NOT балів не дають
+    for term in set(terms):  # terms under NOT do not score
         for posting in index.get(term, ()):
             if posting.doc_id in matched:
                 scores[posting.doc_id] += scorer(term, posting, index)
 
-    # топ-k без повного сортування: O(n log k)
+    # top-k without a full sort: O(n log k)
     top = heapq.nlargest(k, scores.items(), key=itemgetter(1))
     return [SearchResult(score, doc_id, index.doc(doc_id).path.stem) for doc_id, score in top]
 
 
 def make_scorer(name: ScorerName) -> Scorer:
-    """Рядок із CLI -> об'єкт-scorer. Literal не дає передати неіснуючу назву."""
+    """CLI string -> scorer object. The Literal type rejects unknown names."""
     if name == "bm25":
         return BM25()
     return TfIdf()

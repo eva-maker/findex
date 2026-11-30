@@ -42,17 +42,17 @@ from findex.web.service import SemanticUnavailableError, run_search_mode
 log = logging.getLogger(__name__)
 
 app = typer.Typer(
-    help="findex — пошук по корпусу текстів: побудова індексу, ранжований пошук, статистика.",
+    help="findex — full-text search over a text corpus: indexing, ranked search, statistics.",
     no_args_is_help=True,
     pretty_exceptions_show_locals=False,
 )
 
-# Дані йдуть у stdout, діагностика й прогрес — у stderr.
+# Data goes to stdout, diagnostics and progress to stderr.
 out = Console()
 err = Console(stderr=True)
 
-# Маркер виділення в сніпеті. Беремо символ, якого в текстах не буває, щоб він
-# не плутався зі звичайними зірочками (Gutenberg їх використовує).
+# Highlight marker in snippets: a character that never occurs in texts, so it is not
+# confused with ordinary asterisks (Gutenberg uses them).
 _MARK = "\x00"
 
 
@@ -104,7 +104,7 @@ def configure_logging(verbosity: int) -> None:
 
 
 def fail(message: str) -> NoReturn:
-    typer.echo(f"Помилка: {message}", err=True)
+    typer.echo(f"Error: {message}", err=True)
     raise typer.Exit(code=1)
 
 
@@ -113,7 +113,7 @@ def _version_callback(show: bool) -> None:
         try:
             typer.echo(f"findex {version('findex')}")
         except PackageNotFoundError:
-            typer.echo("findex (версія невідома: пакет не встановлено)")
+            typer.echo("findex (unknown version: package is not installed)")
         raise typer.Exit()
 
 
@@ -125,7 +125,7 @@ def root(
             "--verbose",
             "-v",
             count=True,
-            help="-v — INFO, -vv — DEBUG (логи йдуть у stderr).",
+            help="-v for INFO, -vv for DEBUG (logs go to stderr).",
         ),
     ] = 0,
     show_version: Annotated[
@@ -134,7 +134,7 @@ def root(
             "--version",
             callback=_version_callback,
             is_eager=True,
-            help="Показати версію.",
+            help="Show the version and exit.",
         ),
     ] = False,
 ) -> None:
@@ -145,19 +145,21 @@ def root(
 def index_command(
     corpus: Annotated[
         Path,
-        typer.Argument(help="Каталог з .txt-документами або .jsonl, який зібрав findex crawl."),
+        typer.Argument(
+            help="Directory with .txt documents, or a .jsonl file produced by findex crawl."
+        ),
     ],
     out_path: Annotated[
         Path,
-        typer.Option("--out", "-o", help="Куди зберегти індекс (.json — JSON, інакше pickle)."),
+        typer.Option("--out", "-o", help="Output file (.json for JSON, otherwise pickle)."),
     ] = Path("index.bin"),
     positions: Annotated[
         bool,
-        typer.Option("--positions", help="Зберігати позиції слів (потрібні для фраз)."),
+        typer.Option("--positions", help="Store word positions (needed for phrase queries)."),
     ] = False,
     limit: Annotated[
         int | None,
-        typer.Option("--limit", min=1, help="Взяти лише перші N документів."),
+        typer.Option("--limit", min=1, help="Index only the first N documents."),
     ] = None,
     workers: Annotated[
         int | None,
@@ -165,50 +167,52 @@ def index_command(
             "--workers",
             "-w",
             min=1,
-            help="Скільки потоків чи процесів (за замовч. min(4, ядер); для serial не потрібно).",
+            help="Number of threads or processes (default: min(4, CPU count); ignored for serial).",
         ),
     ] = None,
     executor: Annotated[
         ExecutorChoice,
         typer.Option(
-            "--executor", help="serial — один цикл, threads — потоки, processes — процеси."
+            "--executor", help="serial: one loop, threads: thread pool, processes: process pool."
         ),
     ] = ExecutorChoice.processes,
     chunks: Annotated[
         int | None,
         typer.Option(
-            "--chunks", min=1, help="На скільки шматків ділити корпус (за замовч. = workers)."
+            "--chunks", min=1, help="Number of chunks to split the corpus into (default: workers)."
         ),
     ] = None,
     pages_dir: Annotated[
         Path | None,
-        typer.Option("--pages-dir", help="Куди розпакувати сторінки з .jsonl (за замовч. поруч)."),
+        typer.Option(
+            "--pages-dir", help="Where to unpack pages from .jsonl (default: next to it)."
+        ),
     ] = None,
 ) -> None:
-    """Побудувати індекс з каталогу текстів (або з JSONL краулера) і зберегти у файл."""
+    """Build an index from a directory of texts (or crawler JSONL) and save it to a file."""
     if corpus.is_file() and corpus.suffix == ".jsonl":
-        # Індексація йде поза циклом подій і поза краулером: спочатку розкладаємо сторінки по
-        # .txt (так працюють і пошук, і сніпети), далі звичайна паралельна побудова.
+        # Indexing runs outside the event loop and outside the crawler: first unpack pages into
+        # .txt files (what search and snippets expect), then build in parallel as usual.
         target = pages_dir if pages_dir is not None else corpus.with_name(corpus.stem + "_pages")
         count = unpack_jsonl(corpus, target)
-        err.print(f"Розпаковано {count} сторінок з {corpus} у {target}")
+        err.print(f"Unpacked {count} pages from {corpus} into {target}")
         corpus = target
     if not corpus.is_dir():
-        fail(f"каталог не знайдено: {corpus}")
+        fail(f"directory not found: {corpus}")
     paths = list_document_paths(corpus)
     if not paths:
-        fail(f"у каталозі {corpus} немає .txt-файлів")
+        fail(f"no .txt files in {corpus}")
     if limit is not None:
         paths = paths[:limit]
 
     if executor is ExecutorChoice.serial and workers is not None and workers > 1:
-        log.warning("--workers %d ігнорується: executor serial працює в одному циклі", workers)
+        log.warning("--workers %d is ignored: the serial executor runs in one loop", workers)
     worker_count = workers if workers is not None else default_workers()
 
     start = time.perf_counter()
-    # Смуга прогресу в stderr: рух на кожен готовий шматок (файли кожного воркер читає сам).
+    # Progress bar on stderr: advances per finished chunk (each worker reads its own files).
     with Progress(console=err, transient=True) as progress:
-        task = progress.add_task("Індексація", total=len(paths))
+        task = progress.add_task("Indexing", total=len(paths))
 
         def advance(chunk: Chunk) -> None:
             progress.advance(task, len(chunk.paths))
@@ -224,10 +228,10 @@ def index_command(
     try:
         save_index(index, out_path)
     except OSError as error:
-        fail(f"не вдалося записати {out_path}: {error.strerror or error}")
+        fail(f"cannot write {out_path}: {error.strerror or error}")
 
     elapsed = time.perf_counter() - start
-    out.print(f"{index}  ->  {out_path}  ({elapsed:.1f} с)")
+    out.print(f"{index}  ->  {out_path}  ({elapsed:.1f} s)")
 
 
 def _snippet_text(snippet: str) -> Text:
@@ -239,25 +243,26 @@ def _snippet_text(snippet: str) -> Text:
 
 @app.command("search")
 def search_command(
-    index_path: Annotated[Path, typer.Argument(help="Файл індексу.")],
-    query: Annotated[str, typer.Argument(help='Запит, напр. "war AND NOT peace" або "old man".')],
-    k: Annotated[int, typer.Option("--k", "-k", min=1, help="Скільки результатів показати.")] = 10,
+    index_path: Annotated[Path, typer.Argument(help="Index file.")],
+    query: Annotated[str, typer.Argument(help='Query, e.g. "war AND NOT peace" or "old man".')],
+    k: Annotated[int, typer.Option("--k", "-k", min=1, help="Number of results.")] = 10,
     scorer: Annotated[
-        ScorerChoice, typer.Option("--scorer", help="Формула релевантності.")
+        ScorerChoice, typer.Option("--scorer", help="Ranking formula.")
     ] = ScorerChoice.bm25,
     as_json: Annotated[
         bool,
-        typer.Option("--json", help="JSON-рядки в stdout (для пайпів) замість таблиці."),
+        typer.Option("--json", help="JSON lines on stdout (for pipes) instead of a table."),
     ] = False,
     mode: Annotated[
-        ModeChoice, typer.Option("--mode", help="keyword — за словами, semantic — за змістом.")
+        ModeChoice,
+        typer.Option("--mode", help="keyword: by words, semantic: by meaning, hybrid: both."),
     ] = ModeChoice.keyword,
     embeddings: Annotated[
         Path,
-        typer.Option("--embeddings", help="Файл векторів (створює `findex embed`)."),
+        typer.Option("--embeddings", help="Embeddings file (created by `findex embed`)."),
     ] = Path("embeddings.npz"),
 ) -> None:
-    """Ранжований пошук по збереженому індексу."""
+    """Ranked search over a saved index."""
     try:
         with open_index(index_path) as index:
             rows: list[tuple[int, float, int, Path, str]] = []
@@ -281,7 +286,7 @@ def search_command(
     except (IndexLoadError, QueryError, SemanticError, SemanticUnavailableError) as error:
         fail(str(error))
     except OSError as error:
-        fail(f"не вдалося прочитати файл: {error.filename or error}")
+        fail(f"cannot read file: {error.filename or error}")
 
     if as_json:
         for rank, score, doc_id, path, snippet in rows:
@@ -293,21 +298,19 @@ def search_command(
                 "path": str(path),
                 "snippet": snippet,
             }
-            typer.echo(
-                json.dumps(record)
-            )  # ensure_ascii за замовчуванням: безпечно для будь-якого терміналу
+            typer.echo(json.dumps(record))  # ensure_ascii by default: safe for any terminal
         return
 
     if not rows:
-        log.info("за запитом %r нічого не знайдено", query)
-        out.print("Нічого не знайдено.")
+        log.info("nothing found for %r", query)
+        out.print("Nothing found.")
         return
     label = scorer.value if mode is ModeChoice.keyword else mode.value
     table = Table(title=f"{query!r}  ({label})", title_justify="left")
     table.add_column("#", justify="right")
-    table.add_column("Оцінка", justify="right")
-    table.add_column("Документ")
-    table.add_column("Фрагмент", overflow="fold")
+    table.add_column("Score", justify="right")
+    table.add_column("Document")
+    table.add_column("Snippet", overflow="fold")
     for rank, score, _doc_id, path, snippet in rows:
         table.add_row(str(rank), f"{score:.3f}", path.stem, _snippet_text(snippet))
     out.print(table)
@@ -315,45 +318,47 @@ def search_command(
 
 @app.command("embed")
 def embed_command(
-    index_path: Annotated[Path, typer.Argument(help="Файл індексу.")],
+    index_path: Annotated[Path, typer.Argument(help="Index file.")],
     corpus: Annotated[
         Path | None,
-        typer.Option("--corpus", help="Каталог з .txt (якщо шляхи в індексі застаріли)."),
+        typer.Option(
+            "--corpus", help="Directory with .txt files (if paths in the index are outdated)."
+        ),
     ] = None,
     out_path: Annotated[
-        Path, typer.Option("--out", "-o", help="Куди зберегти вектори (.npz).")
+        Path, typer.Option("--out", "-o", help="Output file for the vectors (.npz).")
     ] = Path("embeddings.npz"),
-    model: Annotated[str, typer.Option("--model", help="Модель fastembed.")] = DEFAULT_MODEL,
+    model: Annotated[str, typer.Option("--model", help="fastembed model.")] = DEFAULT_MODEL,
     cache: Annotated[
-        Path | None, typer.Option("--cache", help="Де зберігати завантажену модель.")
+        Path | None, typer.Option("--cache", help="Where to cache the downloaded model.")
     ] = None,
 ) -> None:
-    """Порахувати вектори шматків тексту для семантичного пошуку (повільно, раз на корпус)."""
+    """Compute chunk embeddings for semantic search (slow, once per corpus)."""
     start = time.perf_counter()
     try:
         with open_index(index_path) as index:
-            err.print(f"Завантажую модель {model} (перший запуск качає ~90 МБ)…")
+            err.print(f"Loading model {model} (the first run downloads ~90 MB)…")
             embedder = FastEmbedder(model, cache)
             sem = build_semantic_index(index, corpus, embedder, model=model)
         sem.save(out_path)
     except (IndexLoadError, SemanticError) as error:
         fail(str(error))
     except OSError as error:
-        fail(f"не вдалося прочитати/записати файл: {error.filename or error}")
+        fail(f"cannot read/write file: {error.filename or error}")
     size = out_path.stat().st_size / 2**20
     out.print(
-        f"{len(sem)} шматків -> {out_path} ({size:.1f} МБ, {time.perf_counter() - start:.0f} с)"
+        f"{len(sem)} chunks -> {out_path} ({size:.1f} MB, {time.perf_counter() - start:.0f} s)"
     )
 
 
 @app.command("stats")
 def stats_command(
-    index_path: Annotated[Path, typer.Argument(help="Файл індексу.")],
+    index_path: Annotated[Path, typer.Argument(help="Index file.")],
     top: Annotated[
-        int, typer.Option("--top", min=1, help="Скільки частих термінів показати.")
+        int, typer.Option("--top", min=1, help="Number of most frequent terms to show.")
     ] = 10,
 ) -> None:
-    """Показати основні числа індексу."""
+    """Show index statistics."""
     try:
         with open_index(index_path) as index:
             stats = index_stats(index, top=top)
@@ -361,29 +366,29 @@ def stats_command(
         fail(str(error))
 
     summary = Table(show_header=False, box=None)
-    summary.add_row("Документів", f"{stats['doc_count']:,}")
-    summary.add_row("Токенів", f"{stats['token_count']:,}")
-    summary.add_row("Унікальних термінів", f"{stats['vocab_size']:,}")
-    summary.add_row("Середня довжина документа", f"{stats['avg_doc_length']:,.0f}")
-    summary.add_row("Позиції слів", "так" if stats["has_positions"] else "ні")
+    summary.add_row("Documents", f"{stats['doc_count']:,}")
+    summary.add_row("Tokens", f"{stats['token_count']:,}")
+    summary.add_row("Unique terms", f"{stats['vocab_size']:,}")
+    summary.add_row("Average document length", f"{stats['avg_doc_length']:,.0f}")
+    summary.add_row("Word positions", "yes" if stats["has_positions"] else "no")
     out.print(summary)
 
-    top_table = Table(title=f"Топ-{top} термінів")
-    top_table.add_column("Термін")
-    top_table.add_column("Входжень", justify="right")
+    top_table = Table(title=f"Top {top} terms")
+    top_table.add_column("Term")
+    top_table.add_column("Count", justify="right")
     for term, count in stats["top_terms"]:
         top_table.add_row(term, f"{count:,}")
     out.print(top_table)
 
 
-# Підміна транспорту для тестів: у справжньому запуску лишається None (справжня мережа).
+# Transport override for tests; None in real runs (real network).
 _test_transport: httpx.AsyncBaseTransport | None = None
 
 
 def _attach_crawl_log(path: Path, debug: bool) -> logging.Handler:
-    """crawl.log: статус кожного URL (логер findex.crawler.access) + повтори й попередження.
+    """crawl.log: the status of every URL (logger findex.crawler.access) plus retries and warnings.
 
-    Із --debug сюди ж потрапляють скарги asyncio на колбеки, що блокували цикл (>100 мс).
+    With --debug it also receives asyncio warnings about callbacks that blocked the loop (>100 ms).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(path, mode="w", encoding="utf-8")
@@ -392,7 +397,7 @@ def _attach_crawl_log(path: Path, debug: bool) -> logging.Handler:
         target = logging.getLogger(name)
         target.addHandler(handler)
         target.setLevel(logging.DEBUG if name == "asyncio" else logging.INFO)
-    logging.getLogger("findex.crawler").propagate = False  # не заважати живому екрану в stderr
+    logging.getLogger("findex.crawler").propagate = False  # keep the live display on stderr clean
     return handler
 
 
@@ -405,40 +410,44 @@ def _detach_crawl_log(handler: logging.Handler) -> None:
 
 @app.command("crawl")
 def crawl_command(
-    seed: Annotated[str, typer.Argument(help="Початкова адреса, напр. http://127.0.0.1:8000/.")],
+    seed: Annotated[str, typer.Argument(help="Start URL, e.g. http://127.0.0.1:8000/.")],
     max_pages: Annotated[
-        int, typer.Option("--max-pages", min=1, help="Стеля на кількість сторінок.")
+        int, typer.Option("--max-pages", min=1, help="Maximum number of pages.")
     ] = 500,
     concurrency: Annotated[
-        int, typer.Option("--concurrency", "-c", min=1, help="Скільки запитів одночасно.")
+        int, typer.Option("--concurrency", "-c", min=1, help="Concurrent requests.")
     ] = 10,
     per_host: Annotated[
-        int, typer.Option("--per-host", min=1, help="Скільки запитів одночасно до одного хоста.")
+        int, typer.Option("--per-host", min=1, help="Concurrent requests per host.")
     ] = 2,
-    out_path: Annotated[Path, typer.Option("--out", "-o", help="JSONL-файл зі сторінками.")] = Path(
-        "data/crawl.jsonl"
-    ),
+    out_path: Annotated[
+        Path, typer.Option("--out", "-o", help="Output JSONL file with pages.")
+    ] = Path("data/crawl.jsonl"),
     delay: Annotated[
-        float, typer.Option("--delay", min=0.0, help="Мінімальна пауза між запитами до хоста, с.")
+        float,
+        typer.Option("--delay", min=0.0, help="Minimum delay between requests to one host, s."),
     ] = 0.25,
-    timeout: Annotated[float, typer.Option("--timeout", min=0.1, help="Таймаут запиту, с.")] = 10.0,
+    timeout: Annotated[
+        float, typer.Option("--timeout", min=0.1, help="Request timeout, s.")
+    ] = 10.0,
     domain: Annotated[
         list[str] | None,
-        typer.Option("--domain", help="Дозволений домен (можна кілька; за замовч. хост seed)."),
+        typer.Option("--domain", help="Allowed domain (repeatable; default: the seed host)."),
     ] = None,
     log_file: Annotated[
-        Path, typer.Option("--log-file", help="Файл зі статусом кожного URL.")
+        Path, typer.Option("--log-file", help="Log file with the status of every URL.")
     ] = Path("crawl.log"),
     contact: Annotated[
-        str, typer.Option("--contact", help="Адреса для зв'язку в User-Agent.")
+        str, typer.Option("--contact", help="Contact URL for the User-Agent.")
     ] = DEFAULT_CONTACT,
     debug: Annotated[
-        bool, typer.Option("--debug", help="asyncio debug: попереджає про блокування циклу.")
+        bool,
+        typer.Option("--debug", help="asyncio debug mode: warns when the event loop is blocked."),
     ] = False,
 ) -> None:
-    """Обійти сайт асинхронно (ввічливо) і дописувати сторінки у JSONL по мірі надходження."""
+    """Crawl a site asynchronously (politely), appending pages to JSONL as they arrive."""
     if canonicalize(seed) is None:
-        fail(f"це не http(s)-адреса: {seed}")
+        fail(f"not an http(s) URL: {seed}")
     settings = CrawlSettings(
         seeds=(seed,),
         max_pages=max_pages,
@@ -457,23 +466,23 @@ def crawl_command(
             render_stats(stats, max_pages),
             console=err,
             refresh_per_second=4,
-            transient=True,  # після обходу екран зникає, підсумок — у рядку нижче
+            transient=True,  # the live display disappears after the crawl; the summary follows
             get_renderable=lambda: render_stats(stats, max_pages),
         ):
             written = asyncio.run(
                 run_crawl(settings, out_path, stats, transport=_test_transport), debug=debug
             )
     except KeyboardInterrupt:
-        err.print(f"Перервано. У {out_path} лишилось {stats.fetched} сторінок (запис — по рядку).")
+        err.print(f"Interrupted. {out_path} keeps {stats.fetched} pages (written line by line).")
         raise typer.Exit(code=130) from None
     except OSError as error:
-        fail(f"не вдалося записати {out_path}: {error.strerror or error}")
+        fail(f"cannot write {out_path}: {error.strerror or error}")
     finally:
         _detach_crawl_log(handler)
 
     out.print(
-        f"Зібрано {written} сторінок за {stats.elapsed:.1f} с ({stats.pages_per_second:.1f} стор/с), "
-        f"помилок: {stats.errors}, повторів: {stats.retries}  ->  {out_path}  (журнал: {log_file})"
+        f"Fetched {written} pages in {stats.elapsed:.1f} s ({stats.pages_per_second:.1f} pages/s), "
+        f"errors: {stats.errors}, retries: {stats.retries}  ->  {out_path}  (log: {log_file})"
     )
 
 
@@ -481,32 +490,32 @@ def crawl_command(
 def serve_command(
     index_path: Annotated[
         Path | None,
-        typer.Option("--index", help="Файл індексу (або змінна оточення INDEX_PATH)."),
+        typer.Option("--index", help="Index file (or the INDEX_PATH environment variable)."),
     ] = None,
     corpus_dir: Annotated[
         Path | None,
-        typer.Option("--corpus", help="Каталог з .txt для сніпетів (або CORPUS_DIR)."),
+        typer.Option("--corpus", help="Directory with .txt files for snippets (or CORPUS_DIR)."),
     ] = None,
     host: Annotated[
-        str, typer.Option("--host", help="0.0.0.0 — слухати зовнішню мережу.")
+        str, typer.Option("--host", help="Use 0.0.0.0 to listen on all interfaces.")
     ] = "127.0.0.1",
     port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8000,
     workers: Annotated[
-        int, typer.Option("--workers", "-w", min=1, help="Скільки процесів uvicorn.")
+        int, typer.Option("--workers", "-w", min=1, help="Number of uvicorn worker processes.")
     ] = 1,
 ) -> None:
-    """Запустити веб-сервер: API на /docs, сторінка пошуку на /."""
-    import uvicorn  # важкий імпорт: потрібен лише цій команді
+    """Run the web server: API docs at /docs, search page at /."""
+    import uvicorn  # heavy import, needed only by this command
 
-    # Налаштування передаємо через оточення: так їх бачать і дочірні процеси --workers.
+    # Settings are passed through the environment so that --workers child processes see them too.
     if index_path is not None:
         os.environ["INDEX_PATH"] = str(index_path)
     if corpus_dir is not None:
         os.environ["CORPUS_DIR"] = str(corpus_dir)
     from_database = os.environ.get("INDEX_SOURCE") == "database"
     if not from_database and "INDEX_PATH" not in os.environ and not Path(".env").is_file():
-        fail("вкажіть --index або змінну оточення INDEX_PATH (або INDEX_SOURCE=database)")
-    # factory=True: uvicorn сам викличе create_app() у кожному процесі.
+        fail("set --index or the INDEX_PATH environment variable (or INDEX_SOURCE=database)")
+    # factory=True: uvicorn calls create_app() in every worker process.
     uvicorn.run("findex.web.app:create_app", factory=True, host=host, port=port, workers=workers)
 
 

@@ -1,4 +1,4 @@
-"""Статистика: числа зі стрімінгу корпусу і з готового індексу."""
+"""Statistics: computed by streaming the corpus and from a built index."""
 
 import os
 import subprocess
@@ -35,7 +35,7 @@ def test_index_stats_matches_corpus_stats(tiny_corpus: Path, tiny_index: Index) 
 
 
 def test_python_dash_m_findex_works() -> None:
-    """`python -m findex` — те саме, що команда `findex` (через __main__.py)."""
+    """`python -m findex` is the same as the `findex` command (through __main__.py)."""
     result = subprocess.run(
         [sys.executable, "-m", "findex", "--help"],
         capture_output=True,
@@ -44,7 +44,7 @@ def test_python_dash_m_findex_works() -> None:
         env={
             **os.environ,
             "PYTHONIOENCODING": "utf-8",
-        },  # help українською: не залежимо від кодування Windows
+        },  # do not depend on the Windows console encoding
         check=False,
     )
     assert result.returncode == 0

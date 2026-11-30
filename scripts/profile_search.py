@@ -1,7 +1,7 @@
-"""Багато разів виконує пошук, щоб профайлер встиг набрати зразки.
+"""Run a search many times so the profiler collects enough samples.
 
-Запуск: uv run python scripts/profile_search.py index.bin data/raw "war OR money OR gold" 200
-Індекс вантажиться один раз, далі йде той самий виклик, що й у веб-сервісі.
+Run: uv run python scripts/profile_search.py index.bin data/raw "war OR money OR gold" 200
+The index is loaded once, then the same call as in the web service is repeated.
 """
 
 import sys

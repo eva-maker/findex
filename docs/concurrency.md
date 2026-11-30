@@ -87,7 +87,7 @@ injected 429/503 errors, a redirect loop and a `robots.txt`-disallowed section),
 `Executing <Task ... run_crawl()> took 0.603 seconds`: creating the `httpx` client loads TLS certificates
 synchronously. It was moved to `asyncio.to_thread`, and the warning disappeared.
 
-Example of fault handling from `crawl.log` (messages translated, timestamps omitted):
+Example of fault handling from `crawl.log` (timestamps omitted):
 
 ```
 INFO retry http://127.0.0.1:8765/p/17: attempt 1/4 failed (http_429), waiting 1.18 s, Retry-After=1

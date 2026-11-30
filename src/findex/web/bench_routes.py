@@ -24,7 +24,7 @@ async def search_async(
     try:
         page = run_search_baseline(
             index, settings.corpus_dir, q, k, 1, scorer
-        )  # блокує цикл подій!
+        )  # blocks the event loop!
     except QueryError:
         return {"total": 0}
     return {"total": page.total}

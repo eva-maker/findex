@@ -1,29 +1,29 @@
-"""Бенчмарк: скільки дає паралельна індексація.
+"""Benchmark: how much parallel indexing helps.
 
-Запуск (з кореня репозиторію):
+Run from the repository root:
 
     uv run python -m benchmarks.parallel_index data/raw --tag gil
 
-Скрипт сам проганяє сітку «executor x кількість воркерів», кожну клітинку по
-``--repeat`` разів (за замовчуванням 3), і друкує таблицю з МЕДІАНАМИ у форматі
-Markdown, готову для README. Результат також пишеться у JSON (``--out``): з нього
-``benchmarks/plot_speedup.py`` малює графік.
+The script runs an "executor x number of workers" grid, each cell
+``--repeat`` times (3 by default), and prints a table of MEDIANS as
+Markdown, ready for the docs. Results also go to JSON (``--out``), which
+``benchmarks/plot_speedup.py`` turns into a chart.
 
-Кожен вимір іде в окремому свіжому процесі Python (``--child``): так пік пам'яті
-однієї клітинки не псує сусідню, а імпорти й кеші попереднього запуску не
-допомагають наступному. Час файлового кешу ОС усереднюється медіаною, а перед
-сіткою корпус один раз прочитується «вхолосту».
+Every measurement runs in a fresh Python process (``--child``), so the memory peak
+of one cell does not leak into the next, and imports and caches of a previous run
+do not help the next one. The OS file cache is smoothed out by the median, and the
+corpus is read once before the grid to warm it up.
 
-Колонки:
-  wall      — скільки минуло за годинником від плану шматків до готового індексу;
-  CPU       — сумарний процесорний час усіх потоків і усіх процесів-воркерів;
-  RSS       — пік пам'яті БАТЬКІВСЬКОГО процесу (воркери-процеси не враховані);
-  merge     — час послідовного склеювання часткових індексів;
-  speedup   — wall послідовного запуску / wall цього запуску;
-  f         — «послідовна частка» за Карпом–Флаттом: яку частку роботи довелося б
-              вважати непаралельною, щоб за законом Амдала вийшло ТАКЕ прискорення.
-              f = (1/S - 1/N) / (1 - 1/N), де S — прискорення, N — воркерів.
-              Стеля прискорення дорівнює 1/f. Для S < 1 (повільніше за цикл) не рахується.
+Columns:
+  wall      wall-clock time from planning chunks to the finished index;
+  CPU       total CPU time of all threads and all worker processes;
+  RSS       peak memory of the PARENT process (worker processes not included);
+  merge     time of the serial merge of partial indexes;
+  speedup   serial wall time / wall time of this run;
+  f         the Karp–Flatt "serial fraction": the share of work that would have
+              to be serial for Amdahl's law to give THIS speedup.
+              f = (1/S - 1/N) / (1 - 1/N), where S is the speedup and N the workers.
+              The speedup ceiling is 1/f. Not computed for S < 1 (slower than the loop).
 """
 
 import argparse
@@ -54,7 +54,7 @@ MB = 1024 * 1024
 
 
 class Run(TypedDict):
-    """Один запуск (одна клітинка, одне повторення)."""
+    """One run (one cell, one repetition)."""
 
     executor: str
     workers: int
@@ -75,7 +75,7 @@ class Run(TypedDict):
 
 
 class Row(TypedDict):
-    """Клітинка таблиці: медіани по повтореннях."""
+    """A table cell: medians over repetitions."""
 
     executor: str
     workers: int
@@ -105,16 +105,16 @@ class Meta(TypedDict):
     merge_share: float
 
 
-# --- пам'ять -----------------------------------------------------------------------------
+# --- memory -----------------------------------------------------------------------------
 
 if sys.platform == "win32":
 
     def peak_rss_mb() -> float | None:
-        """Пік робочого набору (Peak Working Set) цього процесу в МБ; на збій — None."""
+        """Peak working set of this process in MB; None on failure."""
         import ctypes
         from ctypes import wintypes
 
-        class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS з psapi.h
+        class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS from psapi.h
             _fields_ = [
                 ("cb", wintypes.DWORD),
                 ("PageFaultCount", wintypes.DWORD),
@@ -147,13 +147,13 @@ if sys.platform == "win32":
                 return None
             return counters.PeakWorkingSetSize / MB
         except (OSError, AttributeError) as error:
-            sys.stderr.write(f"RSS на Windows не отримано: {error}\n")
+            sys.stderr.write(f"could not get RSS on Windows: {error}\n")
             return None
 
 else:
 
     def peak_rss_mb() -> float | None:
-        """Пік resident set size цього процесу в МБ (ru_maxrss: Linux — КБ, macOS — байти)."""
+        """Peak resident set size of this process in MB (ru_maxrss: KB on Linux, bytes on macOS)."""
         import resource
 
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -161,13 +161,13 @@ else:
 
 
 def gil_enabled() -> bool | None:
-    """sys._is_gil_enabled() (є з Python 3.13); None, якщо інтерпретатор його не має."""
+    """sys._is_gil_enabled() (Python 3.13+); None if the interpreter does not have it."""
     check = getattr(sys, "_is_gil_enabled", None)
     return bool(check()) if callable(check) else None
 
 
 def cpu_model() -> str:
-    """Назва процесора для README (як вдалося дізнатися без сторонніх пакетів)."""
+    """CPU model for the report (as far as it can be found without extra packages)."""
     try:
         if sys.platform == "win32":
             import winreg
@@ -190,11 +190,11 @@ def cpu_model() -> str:
             if line.startswith("model name"):
                 return line.split(":", 1)[1].strip()
     except (OSError, subprocess.SubprocessError) as error:
-        sys.stderr.write(f"назву процесора не визначено: {error}\n")
-    return platform.processor() or "невідомий процесор"
+        sys.stderr.write(f"could not determine the CPU model: {error}\n")
+    return platform.processor() or "unknown CPU"
 
 
-# --- один вимір (дочірній процес) -------------------------------------------------------------
+# --- one measurement (child process) -------------------------------------------------------------
 
 
 def measure(
@@ -210,9 +210,9 @@ def measure(
     t1 = time.perf_counter()
     cpu_built = time.process_time() - cpu_start
 
-    # Ціна передачі даних між процесами: скільки байтів їде з воркера в батька і скільки
-    # часу займає dumps+loads цих самих даних. Міряємо ПОЗА виміром wall/CPU, і лише для
-    # процесів (для потоків і циклу дані нікуди не передаються).
+    # Cost of inter-process data transfer: how many bytes go from workers to the parent and how
+    # long dumps+loads of that data take. Measured OUTSIDE the wall/CPU measurement, and only
+    # for processes (threads and the loop transfer nothing).
     pickle_bytes = 0
     pickle_s = 0.0
     if executor == "processes":
@@ -250,7 +250,7 @@ def measure(
     )
 
 
-# --- сітка (батьківський процес) --------------------------------------------------------------
+# --- grid (parent process) --------------------------------------------------------------
 
 
 def run_child(
@@ -272,9 +272,9 @@ def run_child(
     if positions:
         command.append("--positions")
     done = subprocess.run(command, capture_output=True, text=True, check=False)
-    sys.stderr.write(done.stderr)  # зазвичай порожньо; тут видно, чому, скажімо, RSS = н/д
+    sys.stderr.write(done.stderr)  # usually empty; shows why, say, RSS is n/a
     if done.returncode != 0:
-        raise SystemExit(f"вимір {executor} x {workers} упав (код {done.returncode})")
+        raise SystemExit(f"measurement {executor} x {workers} failed (exit code {done.returncode})")
     run: Run = json.loads(done.stdout.strip().splitlines()[-1])
     return run
 
@@ -297,13 +297,13 @@ def build_grid(workers: Sequence[int], executors: Sequence[str]) -> list[tuple[s
 def summarize(
     cells: dict[tuple[str, int], list[Run]],
 ) -> tuple[list[Row], float, float]:
-    """Медіани по повтореннях, прискорення й теоретична стеля за Амдалем."""
+    """Medians over repetitions, speedup, and the Amdahl ceiling."""
     serial_runs = cells.get(("serial", 1))
     base_runs = serial_runs or cells[min(cells, key=lambda key: key[1])]
     serial_wall = statistics.median(r["wall"] for r in base_runs)
 
-    # Послідовна частка, яку можна виміряти напряму: merge. Беремо його з процесів
-    # з найбільшою кількістю воркерів (там шматків найбільше, тож merge найдорожчий).
+    # The serial part that can be measured directly is merge. Take it from the process run
+    # with the most workers (most chunks, so the most expensive merge).
     process_cells = [key for key in cells if key[0] == "processes"]
     merge_source = max(process_cells, key=lambda key: key[1]) if process_cells else None
     merge_wall = (
@@ -339,19 +339,19 @@ def summarize(
 
 
 def render_markdown(meta: Meta, rows: Sequence[Row]) -> str:
-    gil = {True: "GIL увімкнено", False: "GIL вимкнено", None: "GIL: невідомо"}[meta["gil"]]
+    gil = {True: "GIL enabled", False: "GIL disabled", None: "GIL: unknown"}[meta["gil"]]
     lines = [
-        f"Машина: {meta['cpu_model']}, логічних ядер: {meta['logical_cores']}. "
-        f"Python {meta['python']} ({gil}). Корпус: {meta['docs']} книг, "
-        f"{'з позиціями' if meta['positions'] else 'без позицій'}. "
-        f"Кожна клітинка — медіана з {meta['repeat']} запусків.",
+        f"Machine: {meta['cpu_model']}, logical cores: {meta['logical_cores']}. "
+        f"Python {meta['python']} ({gil}). Corpus: {meta['docs']} books, "
+        f"{'with positions' if meta['positions'] else 'without positions'}. "
+        f"Every cell is the median of {meta['repeat']} runs.",
         "",
-        "| Executor | Воркерів | Шматків | Wall, с | CPU, с | RSS батька, МБ | Merge, с "
+        "| Executor | Workers | Chunks | Wall, s | CPU, s | Parent RSS, MB | Merge, s "
         "| Speedup | f |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in rows:
-        rss = f"{row['rss_mb']:.0f}" if row["rss_mb"] is not None else "н/д"
+        rss = f"{row['rss_mb']:.0f}" if row["rss_mb"] is not None else "n/a"
         fraction = f"{row['serial_fraction']:.2f}" if row["serial_fraction"] is not None else "—"
         lines.append(
             f"| {row['executor']} | {row['workers']} | {row['chunks']} | {row['wall']:.2f} "
@@ -363,16 +363,16 @@ def render_markdown(meta: Meta, rows: Sequence[Row]) -> str:
         biggest = max(process_rows, key=lambda r: r["workers"])
         lines += [
             "",
-            f"Передача даних між процесами (processes, {biggest['workers']} воркерів): воркери "
-            f"повертають батькові {biggest['pickle_bytes'] / MB:.1f} МБ pickle-даних; "
-            f"dumps+loads цих даних в одному процесі ≈ {biggest['pickle_s']:.2f} с.",
+            f"Data transfer between processes (processes, {biggest['workers']} workers): workers "
+            f"return {biggest['pickle_bytes'] / MB:.1f} MB of pickled data to the parent; "
+            f"dumps+loads of that data in one process take ≈ {biggest['pickle_s']:.2f} s.",
         ]
     if meta["merge_share"] > 0:
         lines += [
             "",
-            f"Merge у батьківському процесі — {meta['merge_share'] * 100:.1f}% від послідовного "
-            f"wall ({meta['serial_wall']:.2f} с). Колонка f — послідовна частка, яку виходить "
-            "із виміряного прискорення (за Карпом–Флаттом); стеля прискорення = 1/f.",
+            f"Merge in the parent process takes {meta['merge_share'] * 100:.1f}% of the serial "
+            f"wall time ({meta['serial_wall']:.2f} s). Column f is the serial fraction implied by "
+            "the measured speedup (Karp–Flatt); the speedup ceiling is 1/f.",
         ]
     return "\n".join(lines)
 
@@ -381,16 +381,16 @@ def parent_main(args: argparse.Namespace) -> int:
     corpus: Path = args.corpus
     paths = list_document_paths(corpus)
     if not paths:
-        raise SystemExit(f"у {corpus} немає .txt-файлів")
+        raise SystemExit(f"no .txt files in {corpus}")
     logical = os.cpu_count() or 1
     workers = sorted({int(w) for w in args.workers.split(",")} | {logical})
     executors = [e for e in args.executors.split(",") if e]
     for executor in executors:
         if executor not in EXECUTOR_NAMES:
-            raise SystemExit(f"невідомий executor: {executor}")
+            raise SystemExit(f"unknown executor: {executor}")
     grid = build_grid(workers, executors)
 
-    print(f"Корпус: {len(paths)} файлів. Прогрів файлового кешу...", file=sys.stderr)
+    print(f"Corpus: {len(paths)} files. Warming up the file cache...", file=sys.stderr)
     for path in paths:
         path.read_bytes()
 
@@ -398,13 +398,15 @@ def parent_main(args: argparse.Namespace) -> int:
     fingerprint: tuple[int, int, int, int] | None = None
     for executor, count in grid:
         for attempt in range(args.repeat):
-            print(f"  {executor} x {count}, запуск {attempt + 1}/{args.repeat}", file=sys.stderr)
+            print(f"  {executor} x {count}, run {attempt + 1}/{args.repeat}", file=sys.stderr)
             run = run_child(corpus, executor, count, args.chunks, args.positions)
             seen = (run["docs"], run["terms"], run["tokens"], run["the_freq"])
             if fingerprint is None:
                 fingerprint = seen
             elif seen != fingerprint:
-                raise SystemExit(f"{executor} x {count} дав ІНШИЙ індекс: {seen} != {fingerprint}")
+                raise SystemExit(
+                    f"{executor} x {count} produced a DIFFERENT index: {seen} != {fingerprint}"
+                )
             cells.setdefault((executor, count), []).append(run)
 
     rows, serial_wall, merge_share = summarize(cells)
@@ -425,8 +427,8 @@ def parent_main(args: argparse.Namespace) -> int:
     print(render_markdown(meta, rows))
     if fingerprint is not None:
         print(
-            f"\nПеревірка: у всіх клітинках однаковий індекс "
-            f"(документів {fingerprint[0]}, термінів {fingerprint[1]}, токенів {fingerprint[2]}, "
+            f"\nCheck: every cell produced the same index "
+            f"(documents {fingerprint[0]}, terms {fingerprint[1]}, tokens {fingerprint[2]}, "
             f"«the» {fingerprint[3]})."
         )
 
@@ -435,7 +437,7 @@ def parent_main(args: argparse.Namespace) -> int:
     out.write_text(
         json.dumps({"meta": meta, "rows": rows}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print(f"\nРезультати збережено в {out}", file=sys.stderr)
+    print(f"\nResults saved to {out}", file=sys.stderr)
     return 0
 
 
@@ -454,19 +456,23 @@ def child_main(args: argparse.Namespace) -> int:
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Бенчмарк паралельної індексації.")
-    parser.add_argument("corpus", type=Path, nargs="?", help="каталог з .txt (напр. data/raw)")
-    parser.add_argument("--tag", default="gil", help="мітка запуску в назві файлу і на графіку")
+    parser = argparse.ArgumentParser(description="Parallel indexing benchmark.")
     parser.add_argument(
-        "--out", type=Path, help="куди писати JSON (за замовч. docs/benchmarks/bench_<tag>.json)"
+        "corpus", type=Path, nargs="?", help="directory with .txt files (e.g. data/raw)"
     )
-    parser.add_argument("--repeat", type=int, default=3, help="скільки разів міряти клітинку")
-    parser.add_argument("--workers", default="1,2,4,8", help="кількості воркерів через кому")
-    parser.add_argument("--executors", default="serial,threads,processes")
-    parser.add_argument("--chunks", type=int, help="кількість шматків (за замовч. = воркерів)")
-    parser.add_argument("--positions", action="store_true", help="будувати індекс з позиціями")
     parser.add_argument(
-        "--render", type=Path, metavar="JSON", help="лише надрукувати таблицю з JSON"
+        "--tag", default="gil", help="run label used in the file name and on the chart"
+    )
+    parser.add_argument(
+        "--out", type=Path, help="JSON output (default: docs/benchmarks/bench_<tag>.json)"
+    )
+    parser.add_argument("--repeat", type=int, default=3, help="repetitions per cell")
+    parser.add_argument("--workers", default="1,2,4,8", help="comma-separated worker counts")
+    parser.add_argument("--executors", default="serial,threads,processes")
+    parser.add_argument("--chunks", type=int, help="number of chunks (default: workers)")
+    parser.add_argument("--positions", action="store_true", help="build the index with positions")
+    parser.add_argument(
+        "--render", type=Path, metavar="JSON", help="only print the table from a JSON file"
     )
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--executor", default="serial", help=argparse.SUPPRESS)
@@ -479,7 +485,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.render is not None:
         return render_main(args.render)
     if args.corpus is None:
-        parser.error("потрібен каталог з корпусом")
+        parser.error("a corpus directory is required")
     if args.child:
         return child_main(args)
     return parent_main(args)

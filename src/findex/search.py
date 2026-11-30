@@ -1,6 +1,6 @@
-"""Булеві операції над відсортованими списками doc_id: merge і set.
+"""Boolean operations on sorted doc_id lists: merge-based and set-based.
 
-Це бібліотечний модуль. Командний рядок тепер у findex.cli (команда `findex search`).
+A library module; the command line lives in findex.cli (`findex search`).
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -14,12 +14,12 @@ type IdList = list[int]
 
 
 def doc_ids(postings: Sequence[Posting]) -> IdList:
-    """Postings уже відсортовані за doc_id (це гарантія build_index) —
-    тут просто дістаємо самі id."""
+    """Postings are already sorted by doc_id (guaranteed by build_index),
+    so this just extracts the ids."""
     return [p.doc_id for p in postings]
 
 
-# двовказівниковий merge по відсортованих списках
+# two-pointer merge over sorted lists
 
 
 def merge_and(a: IdList, b: IdList) -> IdList:
@@ -57,7 +57,7 @@ def merge_or(a: IdList, b: IdList) -> IdList:
 
 
 def merge_not(a: IdList, b: IdList) -> IdList:
-    """a NOT b: doc_id з a, яких немає в b."""
+    """a NOT b: doc_ids from a that are not in b."""
     result: IdList = []
     i = j = 0
     while i < len(a):
@@ -72,7 +72,7 @@ def merge_not(a: IdList, b: IdList) -> IdList:
     return result
 
 
-# альтернатива через set
+# set-based alternative
 
 
 def set_and(a: IdList, b: IdList) -> IdList:
@@ -98,7 +98,7 @@ def evaluate_query(
     postings: Mapping[str, Sequence[Posting]],
     engine: Engine = "merge",
 ) -> IdList:
-    """Проста ліва-направо оцінка: 'a b' = AND, явні OR / NOT між термінами."""
+    """Simple left-to-right evaluation: 'a b' = AND, explicit OR / NOT between terms."""
     ops = _ENGINES[engine]
     tokens = query.split()
     if not tokens:

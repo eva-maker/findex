@@ -1,7 +1,7 @@
-"""Паралельна побудова: build_partial, merge, план шматків і три executor-и.
+"""Parallel build: build_partial, merge, chunk planning and the three executors.
 
-Головна вимога: що б не виконувало збірку (цикл, потоки, процеси) і на скільки
-шматків не ділився корпус, індекс виходить той самий, що й послідовний.
+The main requirement: whatever runs the build (loop, threads, processes) and however
+the corpus is split into chunks, the index is the same as the serial one.
 """
 
 import logging
@@ -42,7 +42,7 @@ runner = CliRunner()
 
 @pytest.fixture(autouse=True)
 def _reset_findex_logger() -> None:
-    """CLI вішає handler на логер «findex»; між тестами прибираємо, щоб не накопичувались."""
+    """The CLI attaches a handler to the "findex" logger; remove it between tests so they do not pile up."""
     logger = logging.getLogger("findex")
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
@@ -56,7 +56,7 @@ type Snapshot = tuple[
 
 
 def snapshot(index: Index) -> Snapshot:
-    """Весь вміст індексу простими типами (Index порівнюється за ідентичністю, не за вмістом)."""
+    """The whole index content as plain data (Index compares by identity, not content)."""
     postings = {
         term: [(p.doc_id, p.freq, p.positions) for p in index[term]] for term in sorted(index)
     }
@@ -65,7 +65,7 @@ def snapshot(index: Index) -> Snapshot:
 
 
 def naive_oracle(texts: list[str], positions: bool) -> Snapshot:
-    """Незалежна проста реалізація: нічого спільного з кодом index.py, крім токенізатора."""
+    """An independent, simple implementation: nothing shared with index.py except the tokenizer."""
     per_term: dict[str, list[tuple[int, int, tuple[int, ...]]]] = {}
     docs: list[tuple[int, str, int]] = []
     for doc_id, text in enumerate(texts):
@@ -111,7 +111,7 @@ def test_partial_uses_the_doc_id_range_it_was_given(tiny_corpus: Path) -> None:
 
 
 def test_build_partial_is_a_plain_module_level_function() -> None:
-    """Інакше pickle не відправить її в інший процес (lambda і вкладені функції не їдуть)."""
+    """Otherwise pickle cannot send it to another process (lambdas and nested functions cannot be pickled)."""
     assert build_partial.__module__ == "findex.index"
     assert build_partial.__qualname__ == "build_partial"
 
@@ -127,8 +127,8 @@ def test_merge_does_not_care_in_which_order_parts_arrive(tiny_corpus: Path) -> N
 def test_merge_rejects_overlapping_doc_id_ranges(tiny_corpus: Path) -> None:
     paths = tiny_paths(tiny_corpus)
     first = build_partial(paths[:2], 0)
-    second = build_partial(paths[1:], 1)  # doc_id 1 уже зайнятий
-    with pytest.raises(ValueError, match="перетинаються"):
+    second = build_partial(paths[1:], 1)  # doc_id 1 is already taken
+    with pytest.raises(ValueError, match="overlap"):
         merge([first, second])
 
 
@@ -146,7 +146,7 @@ def test_postings_stay_sorted_by_doc_id_after_merge(tiny_corpus: Path) -> None:
         assert ids == sorted(set(ids))
 
 
-# --- план шматків --------------------------------------------------------------------------
+# --- chunk planning --------------------------------------------------------------------------
 
 
 def fake_paths(count: int) -> list[Path]:
@@ -161,10 +161,10 @@ def test_plan_chunks_covers_every_file_once_in_order(sizes: list[int], parts: in
     paths = fake_paths(len(sizes))
     plan = plan_chunks(paths, parts, sizes)
     assert len(plan) == min(parts, len(paths))
-    assert all(chunk.paths for chunk in plan)  # порожніх шматків нема
+    assert all(chunk.paths for chunk in plan)  # no empty chunks
     flat = [path for chunk in plan for path in chunk.paths]
     assert flat == paths
-    # діапазони doc_id: перший doc_id шматка = номер його першого файлу
+    # doc_id ranges: a chunk's first doc_id = the position of its first file
     for chunk in plan:
         assert paths[chunk.first_doc_id] == chunk.paths[0]
 
@@ -172,7 +172,7 @@ def test_plan_chunks_covers_every_file_once_in_order(sizes: list[int], parts: in
 def test_plan_chunks_balances_by_size_not_by_count() -> None:
     sizes = [100, 100, 100, 100, 1000, 100, 100, 100]
     plan = plan_chunks(fake_paths(len(sizes)), 2, sizes)
-    # Величезна книжка не повинна опинитися у шматку разом із половиною решти.
+    # A huge book must not end up in one chunk with half of the others.
     assert [len(c.paths) for c in plan] == [5, 3]
 
 
@@ -189,7 +189,7 @@ def test_plan_chunks_reads_sizes_from_disk(tiny_corpus: Path) -> None:
     assert sum(len(c.paths) for c in plan) == 3
 
 
-# --- M2: один код, три бекенди --------------------------------------------------------------
+# --- one code path, three backends --------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -200,7 +200,7 @@ def test_plan_chunks_reads_sizes_from_disk(tiny_corpus: Path) -> None:
 def test_every_executor_gives_the_serial_index(
     tiny_corpus: Path, executor: ExecutorName, workers: int, positions: bool
 ) -> None:
-    # Процеси стартують повільно (на Windows — секунди), тому для них лише один варіант.
+    # Processes start slowly (seconds on Windows), so they get only one case.
     paths = tiny_paths(tiny_corpus)
     result = build_index_parallel(paths, positions=positions, workers=workers, executor=executor)
     assert snapshot(result) == snapshot(build_index(tiny_corpus, positions=positions))
@@ -237,7 +237,7 @@ def test_progress_callback_sees_every_file(tiny_corpus: Path) -> None:
 def test_any_split_into_ranges_merges_to_the_same_index(
     texts: list[str], cuts: set[int], positions: bool
 ) -> None:
-    """Властивість: як не порізати документи на суцільні шматки, merge дає той самий індекс."""
+    """Property: however documents are split into contiguous chunks, merge gives the same index."""
     docs = [Document(Path(f"{i}.txt"), text) for i, text in enumerate(texts)]
     bounds = [0, *sorted(c for c in cuts if c < len(docs)), len(docs)]
     parts = [
@@ -250,11 +250,11 @@ def test_any_split_into_ranges_merges_to_the_same_index(
     assert snapshot(whole) == naive_oracle(texts, positions)
 
 
-# --- помилки воркерів: падаємо зі стеком, не зависаємо ---------------------------------------
+# --- worker errors: fail with a traceback, never hang ---------------------------------------
 
 
 def with_undecodable_file(corpus: Path) -> list[Path]:
-    """Три файли, середній з яких неможливо прочитати як UTF-8: воркер упаде на ньому."""
+    """Three files, the middle one is not valid UTF-8: the worker fails on it."""
     bad = corpus / "b.txt"
     bad.write_bytes(b"\xff\xfe not utf-8 \x80")
     return tiny_paths(corpus)
@@ -268,7 +268,7 @@ def test_failing_worker_fails_the_whole_build(tiny_corpus: Path, executor: Execu
 
 
 def test_process_worker_stack_is_chained_to_the_error(tiny_corpus: Path) -> None:
-    """Помилка з воркера-процесу приходить разом зі стеком самого воркера."""
+    """An error from a worker process arrives with the worker's own traceback."""
     paths = with_undecodable_file(tiny_corpus)
     with pytest.raises(UnicodeDecodeError) as info:
         build_index_parallel(paths, workers=2, executor="processes", chunks=3)
@@ -284,7 +284,7 @@ def test_missing_file_is_noticed_before_any_worker_starts(tiny_corpus: Path) -> 
 
 
 def die_hard(_: int) -> int:
-    os._exit(3)  # процес гине без жодного винятку
+    os._exit(3)  # the process dies without any exception
 
 
 def test_dead_worker_process_does_not_hang() -> None:
@@ -309,9 +309,9 @@ def test_map_in_executor_keeps_the_order_and_reports_progress(executor: Executor
 def test_worker_cpu_counts_each_other_process_once() -> None:
     me = os.getpid()
     parts = [
-        PartialIndex({}, {}, worker_pid=me, worker_cpu=99.0),  # свій процес не рахуємо
+        PartialIndex({}, {}, worker_pid=me, worker_cpu=99.0),  # the current process is not counted
         PartialIndex({}, {}, worker_pid=1001, worker_cpu=1.0),
-        PartialIndex({}, {}, worker_pid=1001, worker_cpu=2.5),  # той самий воркер, пізніше
+        PartialIndex({}, {}, worker_pid=1001, worker_cpu=2.5),  # the same worker, later
         PartialIndex({}, {}, worker_pid=1002, worker_cpu=0.5),
     ]
     assert worker_cpu_seconds(parts) == pytest.approx(3.0)
@@ -356,13 +356,13 @@ def test_cli_serial_ignores_workers_with_a_warning(tiny_corpus: Path, tmp_path: 
         app, ["index", str(tiny_corpus), "-o", str(out), "--workers", "4", "--executor", "serial"]
     )
     assert result.exit_code == 0, result.output
-    assert "ігнорується" in result.stderr
+    assert "is ignored" in result.stderr
 
 
 def test_cli_default_is_processes_with_a_sensible_worker_count(
     tiny_corpus: Path, tmp_path: Path
 ) -> None:
-    """Виміри в README показали, що процеси виграють, тому вони типові (воркерів min(4, ядер))."""
+    """Measurements showed that processes win, so they are the default (min(4, CPU count) workers)."""
     out = tmp_path / "ix.bin"
     result = runner.invoke(app, ["-v", "index", str(tiny_corpus), "-o", str(out)])
     assert result.exit_code == 0, result.output
@@ -372,7 +372,7 @@ def test_cli_default_is_processes_with_a_sensible_worker_count(
 
 
 def test_python_dash_m_findex_is_safe_for_spawn(tiny_corpus: Path, tmp_path: Path) -> None:
-    """Без `if __name__ == "__main__"` у __main__.py кожен воркер запускав би CLI ще раз."""
+    """Without `if __name__ == "__main__"` in __main__.py every worker would start the CLI again."""
     out = tmp_path / "ix.bin"
     done = subprocess.run(
         [sys.executable, "-m", "findex", "index", str(tiny_corpus), "-o", str(out)]
@@ -386,24 +386,24 @@ def test_python_dash_m_findex_is_safe_for_spawn(tiny_corpus: Path, tmp_path: Pat
     assert load_pickle(out).num_docs == 3
 
 
-# --- справжній корпус (повільно) ---------------------------------------------------------------
+# --- real corpus (slow) ---------------------------------------------------------------
 
 CORPUS = Path("data/raw")
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not CORPUS.is_dir(), reason="немає data/raw (корпус не в репозиторії)")
+@pytest.mark.skipif(not CORPUS.is_dir(), reason="no data/raw (the corpus is not in the repository)")
 def test_real_corpus_processes_equal_serial_and_readme_numbers() -> None:
     paths = list_document_paths(CORPUS)
     serial = build_index_parallel(paths, executor="serial")
     parallel = build_index_parallel(paths, workers=4, executor="processes")
     assert snapshot(parallel) == snapshot(serial)
-    assert len(parallel) == 57_901  # термінів у повному корпусі
+    assert len(parallel) == 57_901  # terms in the full corpus
     assert sum(p.freq for p in parallel["the"]) == 84_084
-    assert sum(m.length for m in parallel.docs()) == 1_374_875  # токенів у повному корпусі
+    assert sum(m.length for m in parallel.docs()) == 1_374_875  # tokens in the full corpus
 
 
 def test_load_document_is_what_workers_read(tiny_corpus: Path, tiny_docs: list[Document]) -> None:
-    """Воркер читає файл тим самим load_document, що й послідовний шлях."""
+    """A worker reads files with the same load_document as the serial path."""
     path = tiny_paths(tiny_corpus)[0]
     assert load_document(path).text == tiny_docs[0].text

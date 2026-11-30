@@ -30,7 +30,7 @@ class Hit:
     doc_id: int
     title: str
     score: float
-    snippet: str  # з маркерами _MARK навколо збігів
+    snippet: str  # with _MARK markers around matches
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +93,7 @@ def run_search_baseline(
 
 
 class SemanticUnavailableError(Exception):
-    """Режим semantic/hybrid без файлу векторів."""
+    """semantic/hybrid mode requested without a vectors file."""
 
 
 def run_search_mode(
@@ -106,11 +106,11 @@ def run_search_mode(
     mode: Mode,
     semantic: tuple[SemanticIndex, Embedder] | None,
 ) -> Page:
-    """keyword — BM25/TF-IDF з мовою запитів; semantic — лише вектори; hybrid — RRF обох списків."""
+    """keyword: BM25/TF-IDF with the query language; semantic: vectors only; hybrid: RRF of both lists."""
     if mode == "keyword":
         return run_search(index, store, query, k, page, scorer)
     if semantic is None:
-        raise SemanticUnavailableError("семантичний пошук вимкнено: немає файлу векторів")
+        raise SemanticUnavailableError("semantic search is disabled: no vectors file")
     sem, embedder = semantic
     started = time.perf_counter()
     sem_hits = {h.doc_id: h for h in semantic_rank(sem, embedder, query)}
@@ -122,7 +122,7 @@ def run_search_mode(
             terms, _ = matching_ids(index, kw_query)
             keyword = search_vectorized(index, kw_query, scorer, index.num_docs)
             rankings.append([r.doc_id for r in keyword])
-    # semantic: показуємо справжній косинус; RRF з одного списку — це лише 1/(60+місце), без змісту
+    # semantic: show the real cosine; RRF of a single list is just 1/(60+rank), meaningless
     fused = (
         [(h.doc_id, h.score) for h in sem_hits.values()] if mode == "semantic" else rrf(rankings)
     )

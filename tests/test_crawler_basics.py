@@ -1,4 +1,4 @@
-"""Канонізація адрес, розбір HTML, fetch і RobotsCache: усе через MockTransport, без мережі."""
+"""URL canonicalization, HTML parsing, fetch and RobotsCache, all through MockTransport, no network."""
 
 import asyncio
 import random
@@ -35,7 +35,7 @@ def client_for(handler: Handler, **kwargs: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)
 
 
-# ---------- канонізація ----------
+# ---------- canonicalization ----------
 
 
 @pytest.mark.parametrize(
@@ -91,7 +91,7 @@ def test_url_helpers() -> None:
     assert not in_allowed_domains("http://badexample.com/a", {"example.com"})
 
 
-# ---------- розбір HTML ----------
+# ---------- HTML parsing ----------
 
 
 def test_parse_html_extracts_title_text_links() -> None:
@@ -164,7 +164,7 @@ def test_fetch_retries_503_with_exponential_backoff_and_jitter() -> None:
 
     run(go())
     assert len(slept) == 3
-    for attempt, wait in enumerate(slept):  # 1, 2, 4 секунди + jitter до 0.5
+    for attempt, wait in enumerate(slept):  # 1, 2, 4 seconds + jitter up to 0.5
         assert 2**attempt <= wait <= 2**attempt + 0.5
 
 
@@ -183,7 +183,7 @@ def test_fetch_gives_up_after_three_retries() -> None:
         assert (result.status, result.error, result.attempts) == (500, "http_500", 4)
 
     run(go())
-    assert calls == 4  # 1 спроба + 3 повтори
+    assert calls == 4  # 1 attempt + 3 retries
 
 
 def test_fetch_honors_retry_after_seconds() -> None:
@@ -206,7 +206,9 @@ def test_fetch_honors_retry_after_seconds() -> None:
         assert result.ok and result.attempts == 2
 
     run(go())
-    assert 7.0 <= slept[0] <= 7.25  # не менше, ніж просив сервер (а власний backoff лише 0.5)
+    assert (
+        7.0 <= slept[0] <= 7.25
+    )  # at least what the server asked for (our own backoff is only 0.5)
 
 
 def test_fetch_gives_up_when_retry_after_is_too_long() -> None:
@@ -245,14 +247,14 @@ def test_fetch_times_out_and_retries() -> None:
     async def handler(_r: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        await asyncio.sleep(5)  # сервер «завис»
+        await asyncio.sleep(5)  # the server hangs
         return httpx.Response(200)
 
     async def go() -> None:
         async with client_for(handler) as client:
             result = await fetch(client, "http://e.com/", timeout=0.02, sleep=_no_sleep)
         assert (result.status, result.error, result.attempts) == (None, "timeout", 4)
-        assert result.elapsed < 2  # таймаути спрацювали, а не чекали 5 с
+        assert result.elapsed < 2  # timeouts fired instead of waiting 5 s
 
     run(go())
     assert calls == 4
@@ -272,7 +274,7 @@ def test_fetch_reports_redirect_loop_without_retry() -> None:
         assert (result.status, result.error, result.attempts) == (None, "redirect_loop", 1)
 
     run(go())
-    assert calls == 4  # перший запит + 3 редіректи, далі httpx здався
+    assert calls == 4  # first request + 3 redirects, then httpx gave up
 
 
 def test_fetch_connection_error_is_recorded_not_raised_and_not_retried() -> None:
@@ -306,7 +308,9 @@ def test_parse_retry_after_forms() -> None:
     assert parse_retry_after(None) is None
     assert parse_retry_after("soon") is None
     assert parse_retry_after("Thu, 01 Jan 2026 12:00:30 GMT", now) == 30.0
-    assert parse_retry_after("Thu, 01 Jan 2026 11:00:00 GMT", now) == 0.0  # дата вже минула
+    assert (
+        parse_retry_after("Thu, 01 Jan 2026 11:00:00 GMT", now) == 0.0
+    )  # the date is already in the past
 
 
 def test_backoff_delay_doubles_and_is_capped() -> None:
@@ -356,7 +360,7 @@ def test_robots_cached_once_per_host_even_with_concurrent_callers() -> None:
             assert robots.fetches == 2
 
     run(go())
-    assert sorted(hits) == ["a.com", "b.com"]  # по одному запиту на хост
+    assert sorted(hits) == ["a.com", "b.com"]  # one request per host
 
 
 def test_robots_missing_file_allows_everything() -> None:
