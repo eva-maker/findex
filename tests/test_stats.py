@@ -1,4 +1,4 @@
-"""Статистика: числа Лаби 1 (зі стрімінгу корпусу) і з готового індексу."""
+"""Статистика: числа зі стрімінгу корпусу і з готового індексу."""
 
 import os
 import subprocess
@@ -7,7 +7,6 @@ from pathlib import Path
 
 from findex.models import Index
 from findex.stats import compute_stats, index_stats, run_with_measurement
-from findex.stats_greedy import compute_stats_greedy
 
 
 def test_compute_stats_on_tiny_corpus(tiny_corpus: Path) -> None:
@@ -16,10 +15,6 @@ def test_compute_stats_on_tiny_corpus(tiny_corpus: Path) -> None:
     assert stats["token_count"] == 6 + 5 + 9
     assert stats["vocab_size"] == 10
     assert stats["top_50"][0] == ("the", 5)
-
-
-def test_greedy_and_streaming_versions_agree(tiny_corpus: Path) -> None:
-    assert compute_stats_greedy(tiny_corpus) == compute_stats(tiny_corpus)
 
 
 def test_run_with_measurement_adds_time_and_memory(tiny_corpus: Path) -> None:

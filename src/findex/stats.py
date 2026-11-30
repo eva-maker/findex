@@ -33,7 +33,7 @@ class IndexStats(TypedDict):
 
 
 def index_stats(index: Index, top: int = 10) -> IndexStats:
-    """Числа Лаби 1, але з готового індексу (без повторного читання книжок)."""
+    """Статистика корпусу, але з готового індексу (без повторного читання книжок)."""
     totals = Counter({term: sum(p.freq for p in plist) for term, plist in index.items()})
     return {
         "doc_count": index.num_docs,

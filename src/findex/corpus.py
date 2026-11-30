@@ -48,7 +48,7 @@ def iter_documents_with_meta(corpus_dir: Path) -> Iterator[Document]:
 
 
 def iter_jsonl_documents(jsonl_path: Path) -> Iterator[Document]:
-    """Сторінки краулера (Лаба 6): один JSON-рядок = одна сторінка. Читаємо потоком, по рядку."""
+    """Сторінки краулера: один JSON-рядок = одна сторінка. Читаємо потоком, по рядку."""
     with Path(jsonl_path).open(encoding="utf-8") as file:
         for number, line in enumerate(file):
             if line.strip():
@@ -96,7 +96,7 @@ def unpack_jsonl(jsonl_path: Path, dest_dir: Path) -> int:
 
 
 def iter_documents(corpus: Path) -> Iterator[str]:
-    """Тексти документів: з каталогу .txt (Лаба 1) або з JSONL краулера (Лаба 6)."""
+    """Тексти документів: з каталогу .txt або з JSONL краулера."""
     corpus = Path(corpus)
     if corpus.is_file():
         for doc in iter_jsonl_documents(corpus):

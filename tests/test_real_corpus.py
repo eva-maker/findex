@@ -1,4 +1,4 @@
-"""Повільні перевірки на справжньому корпусі з Лаби 1 (20 книг Gutenberg).
+"""Повільні перевірки на справжньому корпусі (20 книг Gutenberg).
 
 Каталог data/raw не потрапляє в git, тому на CI ці тести просто пропускаються.
 Локально: `uv run pytest -m slow`; без них: `uv run pytest -m "not slow"`.
@@ -22,7 +22,7 @@ pytestmark = [
 def test_numbers_from_the_readme() -> None:
     index = build_index(CORPUS)
     assert index.num_docs == 20
-    assert len(index) == 57_901  # унікальних термінів, як у README Лаби 1/2
+    assert len(index) == 57_901  # унікальних термінів
     assert sum(p.freq for p in index["the"]) == 84_084
 
 

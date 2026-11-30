@@ -1,13 +1,13 @@
-"""Lab 8: tokenize before/after on the whole corpus and memory cost of the snippet arrays.
+"""Tokenize before/after on the whole corpus and memory cost of the snippet arrays.
 
-Run: uv run python scripts/measure_lab8.py data/raw
+Run: uv run python benchmarks/tokenize_memory.py data/raw
 """
 
 import statistics
 import sys
 import time
 import tracemalloc
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from findex.corpus import list_document_paths, read_document
@@ -15,13 +15,12 @@ from findex.snippets import load_doc_tokens
 from findex.tokens import normalize_text, token_spans, tokenize
 
 
-def tokenize_lab7(text: str) -> Iterator[str]:
+def tokenize_with_spans(text: str) -> Iterator[str]:
     for token, _start, _end in token_spans(normalize_text(text)):
         yield token
 
 
-def median_seconds(texts: list[str], fn: object, repeat: int = 5) -> float:
-    assert callable(fn)
+def median_seconds(texts: list[str], fn: Callable[[str], Iterable[str]], repeat: int = 5) -> float:
     times: list[float] = []
     for _ in range(repeat):
         started = time.perf_counter()
@@ -35,9 +34,11 @@ def median_seconds(texts: list[str], fn: object, repeat: int = 5) -> float:
 def main() -> None:
     paths = list_document_paths(Path(sys.argv[1]))
     texts = [read_document(p) for p in paths]
-    old = median_seconds(texts, tokenize_lab7)
+    old = median_seconds(texts, tokenize_with_spans)
     new = median_seconds(texts, tokenize)
-    print(f"tokenize, {len(texts)} books: Lab 7 {old:.2f} s, Lab 8 {new:.2f} s, {old / new:.2f}x")
+    print(
+        f"tokenize, {len(texts)} books: with spans {old:.2f} s, plain {new:.2f} s, {old / new:.2f}x"
+    )
 
     load_doc_tokens.cache_clear()
     tracemalloc.start()

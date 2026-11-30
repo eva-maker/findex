@@ -110,7 +110,7 @@ def run_search_mode(
     mode: Mode,
     semantic: tuple[SemanticIndex, Embedder] | None,
 ) -> Page:
-    """keyword — Лаби 1–8 без змін; semantic — лише вектори; hybrid — RRF обох списків."""
+    """keyword — BM25/TF-IDF з мовою запитів; semantic — лише вектори; hybrid — RRF обох списків."""
     if mode == "keyword":
         return run_search(index, corpus_dir, query, k, page, scorer)
     if semantic is None:

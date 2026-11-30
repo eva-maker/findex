@@ -12,7 +12,7 @@ COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
 # Індекс будуємо під час збірки образу: у репозиторії його немає (*.bin у .gitignore).
-COPY deploy_corpus ./corpus
+COPY sample_corpus ./corpus
 RUN .venv/bin/findex index corpus --out index.bin --executor serial
 
 # Вектори для семантичного пошуку: модель (~90 МБ) качається тут, у збірці, а не при старті.

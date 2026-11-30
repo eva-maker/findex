@@ -12,7 +12,7 @@ from findex.web.service import run_search, run_search_baseline
 QUERY = "aaa OR aab OR aac"
 
 
-def test_bench_search_lab3(benchmark: BenchmarkFixture, synthetic_index: Index) -> None:
+def test_bench_search_python(benchmark: BenchmarkFixture, synthetic_index: Index) -> None:
     benchmark(search, synthetic_index, QUERY)
 
 

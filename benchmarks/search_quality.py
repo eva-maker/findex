@@ -1,6 +1,6 @@
 """Precision@5 для режимів пошуку: BM25 (AND), BM25 (OR), semantic, hybrid.
 
-    python -m findex.evaluate_modes index.bin embeddings.npz eval/queries.json eval/queries_paraphrase.json
+    python -m benchmarks.search_quality index.bin embeddings.npz eval/queries.json eval/queries_paraphrase.json
 
 Для кожного файлу запитів друкується markdown-таблиця (вставляй у README):
 у дужках — місце першого правильного документа в топі (з одним правильним P@5 ≤ 0.20).

@@ -1,8 +1,16 @@
 [project]
 name = "findex"
 version = "1.0.0"
-description = "Add your description here"
+description = "Full-text and semantic search engine: async crawler, inverted index, BM25, FastAPI service"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["search-engine", "inverted-index", "bm25", "fastapi", "asyncio", "semantic-search"]
+classifiers = [
+    "Programming Language :: Python :: 3.14",
+    "Framework :: FastAPI",
+    "License :: OSI Approved :: MIT License",
+]
 authors = [
     { name = "Yeva Bykova", email = "ieva.bykova@gmail.com" }
 ]
@@ -18,6 +26,10 @@ dependencies = [
     "typer>=0.27.3",
     "uvicorn[standard]>=0.54.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/eva-maker/findex"
+Demo = "https://findex-4f0r.onrender.com"
 
 [project.scripts]
 findex = "findex.cli:app"
@@ -38,14 +50,16 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.3",
 ]
-# Лише для графіка в README: `uv run --group bench python scripts/plot_speedup.py ...`
+# Only for plotting benchmark charts: `uv run --group bench python -m benchmarks.plot_speedup ...`
 bench = [
     "matplotlib>=3.10.0",
 ]
 
 [tool.pyright]
 typeCheckingMode = "strict"
-include = ["src", "tests"]
+include = ["src", "tests", "benchmarks", "scripts"]
+# matplotlib lives in the optional "bench" group, so this script is not type-checked in CI.
+exclude = ["benchmarks/plot_speedup.py"]
 
 [tool.ruff]
 line-length = 100
@@ -57,29 +71,13 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers --benchmark-disable"
-markers = ["slow: повільні тести (реальний корпус); пропусти їх через -m 'not slow'"]
+markers = ["slow: slow tests on the real corpus; skip with -m 'not slow'"]
 
 [tool.coverage.run]
 source = ["findex"]
-
-omit = [
-    "src/findex/__main__.py",
-    "src/findex/benchmark.py",
-    "src/findex/memory_benchmark.py",
-    "src/findex/serialize_benchmark.py",
-    "src/findex/ranking_checks.py",
- 
-    "src/findex/parallel_benchmark.py",
-    "src/findex/race_demo.py",
-    "src/findex/io_benchmark.py",
-
-    "src/findex/mirror_server.py",
-    "src/findex/crawl_benchmark.py",
-  
-    "src/findex/web_benchmark.py",
-    "src/findex/numpy_benchmark.py",
-]
+omit = ["src/findex/__main__.py"]
 
 [tool.coverage.report]
 exclude_also = ["if __name__ == .__main__.:"]

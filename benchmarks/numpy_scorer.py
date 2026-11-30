@@ -1,7 +1,7 @@
-"""Lab 8, M2: Lab 3 scorer vs NumPy scorer, and a search page with snippets before/after.
+"""Pure-Python scorer vs NumPy scorer, and a search page with snippets before/after.
 
 Run:
-    uv run python -m findex.numpy_benchmark index.bin --corpus data/raw --synthetic-docs 50000
+    uv run python -m benchmarks.numpy_scorer index.bin --corpus data/raw --synthetic-docs 50000
 
 Timings are the median of --repeat calls with a warm Boolean cache, so only the scoring and
 top-k parts are compared. Prints markdown tables for the README.
@@ -78,9 +78,9 @@ def page_rows(index: Index, corpus: Path, query: str, repeat: int) -> list[str]:
     cold = (time.perf_counter() - started) * 1000
     warm = median_ms(lambda: run_search(index, corpus, query, 10, 1, "bm25"), repeat)
     return [
-        f"| Lab 7 (tokenize book on every request) | {baseline:.1f} | 1.0x |",
-        f"| Lab 8, first request (builds token arrays) | {cold:.1f} | {baseline / cold:.1f}x |",
-        f"| Lab 8, warm | {warm:.1f} | {baseline / warm:.1f}x |",
+        f"| Baseline (tokenize book on every request) | {baseline:.1f} | 1.0x |",
+        f"| Cached, first request (builds token arrays) | {cold:.1f} | {baseline / cold:.1f}x |",
+        f"| Cached, warm | {warm:.1f} | {baseline / warm:.1f}x |",
     ]
 
 
@@ -92,7 +92,7 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=200)
     args = parser.parse_args()
 
-    header = "| Query | Docs matched | Lab 3 scorer (ms) | NumPy scorer (ms) | Speedup |\n|---|---|---|---|---|"
+    header = "| Query | Docs matched | Python scorer (ms) | NumPy scorer (ms) | Speedup |\n|---|---|---|---|---|"
     index = load_index(args.index)
     print(f"Real index: {index}\n")
     print(header)

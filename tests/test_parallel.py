@@ -1,7 +1,7 @@
-"""Лаба 5: build_partial, merge, план шматків і три executor-и.
+"""Паралельна побудова: build_partial, merge, план шматків і три executor-и.
 
 Головна вимога: що б не виконувало збірку (цикл, потоки, процеси) і на скільки
-шматків не ділився корпус, індекс виходить той самий, що й послідовний з Лаби 4.
+шматків не ділився корпус, індекс виходить той самий, що й послідовний.
 """
 
 import logging
@@ -85,11 +85,11 @@ def tiny_paths(corpus: Path) -> list[Path]:
 
 
 @pytest.mark.parametrize("positions", [False, True])
-def test_merge_of_one_partial_equals_lab4_index(tiny_corpus: Path, positions: bool) -> None:
+def test_merge_of_one_partial_equals_serial_index(tiny_corpus: Path, positions: bool) -> None:
     paths = tiny_paths(tiny_corpus)
     one_part = merge([build_partial(paths, 0, positions)])
-    lab4 = build_index(tiny_corpus, positions=positions)
-    assert snapshot(one_part) == snapshot(lab4)
+    serial = build_index(tiny_corpus, positions=positions)
+    assert snapshot(one_part) == snapshot(serial)
 
 
 @pytest.mark.parametrize("positions", [False, True])
@@ -398,9 +398,9 @@ def test_real_corpus_processes_equal_serial_and_readme_numbers() -> None:
     serial = build_index_parallel(paths, executor="serial")
     parallel = build_index_parallel(paths, workers=4, executor="processes")
     assert snapshot(parallel) == snapshot(serial)
-    assert len(parallel) == 57_901  # термінів, як у README Лаби 1
+    assert len(parallel) == 57_901  # термінів у повному корпусі
     assert sum(p.freq for p in parallel["the"]) == 84_084
-    assert sum(m.length for m in parallel.docs()) == 1_374_875  # токенів, як у README Лаби 1
+    assert sum(m.length for m in parallel.docs()) == 1_374_875  # токенів у повному корпусі
 
 
 def test_load_document_is_what_workers_read(tiny_corpus: Path, tiny_docs: list[Document]) -> None:
