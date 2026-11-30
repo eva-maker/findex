@@ -23,6 +23,7 @@ services:
   migrate:
     build: .
     image: findex:local
+    pull_policy: build
     environment:
       DATABASE_URL: postgresql://findex:findex@db:5432/findex
     command: ["sh", "-c", "alembic upgrade head && findex db import corpus"]
@@ -32,6 +33,7 @@ services:
 
   app:
     image: findex:local
+    pull_policy: never  # built by the migrate service
     environment:
       DATABASE_URL: postgresql://findex:findex@db:5432/findex
       LOG_LEVEL: INFO
