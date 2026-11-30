@@ -186,7 +186,7 @@ def index_command(
     """Побудувати індекс з каталогу текстів (або з JSONL краулера) і зберегти у файл."""
     if corpus.is_file() and corpus.suffix == ".jsonl":
         # Індексація йде поза циклом подій і поза краулером: спочатку розкладаємо сторінки по
-        # .txt (так працюють і пошук, і сніпети), далі все як у Лабі 5.
+        # .txt (так працюють і пошук, і сніпети), далі звичайна паралельна побудова.
         target = pages_dir if pages_dir is not None else corpus.with_name(corpus.stem + "_pages")
         count = unpack_jsonl(corpus, target)
         err.print(f"Розпаковано {count} сторінок з {corpus} у {target}")
@@ -349,7 +349,7 @@ def stats_command(
         int, typer.Option("--top", min=1, help="Скільки частих термінів показати.")
     ] = 10,
 ) -> None:
-    """Показати основні числа індексу (як у Лабі 1)."""
+    """Показати основні числа індексу."""
     try:
         with open_index(index_path) as index:
             stats = index_stats(index, top=top)
@@ -488,7 +488,7 @@ def serve_command(
     ] = "127.0.0.1",
     port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8000,
     workers: Annotated[
-        int, typer.Option("--workers", "-w", min=1, help="Скільки процесів uvicorn (Лаба 5).")
+        int, typer.Option("--workers", "-w", min=1, help="Скільки процесів uvicorn.")
     ] = 1,
 ) -> None:
     """Запустити веб-сервер: API на /docs, сторінка пошуку на /."""

@@ -42,7 +42,7 @@ def test_one_word_phrase_is_just_a_term() -> None:
     assert parse('"python"') == Term("python")
 
 
-def test_full_example_from_the_lab() -> None:
+def test_full_example_query() -> None:
     tree = parse('python AND (async OR await) NOT java "event loop"')
     expected = And(
         And(

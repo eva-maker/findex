@@ -1,4 +1,4 @@
-"""Допоміжні скрипти Лаби 5: бенчмарк, демонстрація гонки, I/O-бенчмарк.
+"""Бенчмарк паралельної індексації (benchmarks/parallel_index.py).
 
 Самі виміри не перевіряємо (числа залежать від машини), перевіряємо, що скрипти
 збирають таблицю правильно і що в них нічого не ламається на маленькому корпусі.
@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from findex import io_benchmark, parallel_benchmark, race_demo
+from benchmarks import parallel_index as parallel_benchmark
+from benchmarks.parallel_index import Meta, Run, measure, render_markdown, summarize
 from findex.index import ExecutorName
-from findex.parallel_benchmark import Meta, Run, measure, render_markdown, summarize
 
 
 def fake_run(executor: str, workers: int, wall: float, merge: float = 0.1) -> Run:
@@ -107,28 +107,3 @@ def test_measure_builds_the_same_index_everywhere(
     assert (run["docs"], run["tokens"]) == (3, 20)  # 6 + 4 + 10 токенів у трьох «книжках»
     # CPU time на Windows міряється з кроком ~15 мс, тож на крихітному корпусі може бути 0.0.
     assert run["wall"] > 0 and run["cpu"] >= 0
-
-
-def test_race_demo_split_keeps_every_token() -> None:
-    tokens = [str(i) for i in range(10)]
-    chunks = race_demo.split(tokens, 3)
-    assert [t for chunk in chunks for t in chunk] == tokens
-
-
-@pytest.mark.parametrize("name", ["counter_lock", "counter_local", "list_append"])
-def test_safe_race_variants_never_lose_updates(name: str) -> None:
-    tokens = [str(i % 7) for i in range(5000)]
-    chunks = race_demo.split(tokens, 4)
-    got, seconds = race_demo.VARIANTS[name](chunks)
-    assert got == len(tokens)
-    assert seconds >= 0
-
-
-def test_io_benchmark_runs_against_its_local_server(capsys: pytest.CaptureFixture[str]) -> None:
-    code = io_benchmark.main(
-        ["--requests", "6", "--latency", "0.01", "--workers", "1,3", "--repeat", "1"]
-    )
-    assert code == 0
-    out = capsys.readouterr().out
-    assert "ЛОКАЛЬНОГО" in out
-    assert "| 3 |" in out

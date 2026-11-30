@@ -1,9 +1,9 @@
 """Графік прискорення з результатів parallel_benchmark.
 
-    uv run --group bench python scripts/plot_speedup.py docs/bench_gil.json -o docs/speedup.png
-    uv run --group bench python scripts/plot_speedup.py docs/bench_gil.json docs/bench_nogil.json
+    uv run --group bench python benchmarks/plot_speedup.py docs/benchmarks/bench_gil.json -o docs/speedup.png
+    uv run --group bench python benchmarks/plot_speedup.py docs/benchmarks/bench_gil.json docs/benchmarks/bench_nogil.json
 
-Кожен JSON — один запуск `python -m findex.parallel_benchmark` (одна збірка Python).
+Кожен JSON — один запуск `python -m benchmarks.parallel_index` (одна збірка Python).
 Якщо JSON-ів два (звичайний Python і 3.13t), на одному графіку будуть потоки з GIL
 і без нього. Пряма «ідеально» — лінійне зростання: N воркерів дають N-кратне прискорення.
 """

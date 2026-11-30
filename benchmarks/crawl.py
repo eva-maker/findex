@@ -1,12 +1,12 @@
-"""Бенчмарк краулера (Лаба 6): той самий seed і max_pages, різна concurrency.
+"""Бенчмарк краулера: той самий seed і max_pages, різна concurrency.
 
 Для кожного запуску піднімається СВІЖИЙ локальний сервер (src/findex/mirror_server.py, окремий
 процес: нічого не ділить із краулером, лічильники збоїв починаються з нуля), а краулер
 працює в окремому підпроцесі: пік RSS чистий, без накопичення від попередніх запусків.
 Кожна точка міряється ``--repeat`` разів (3), у таблицю йде медіана.
 
-    uv run python -m findex.crawl_benchmark                 # вимірювання + таблиця
-    uv run python -m findex.crawl_benchmark --render docs/bench_crawl.json
+    uv run python -m benchmarks.crawl                 # вимірювання + таблиця
+    uv run python -m benchmarks.crawl --render docs/benchmarks/bench_crawl.json
 
 Три групи рядків:
   A. per_host = concurrency, пауза 0: чиста швидкість циклу подій (concurrency 1, 5, 20);
@@ -30,9 +30,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
+from benchmarks.parallel_index import cpu_model, peak_rss_mb
 from findex.crawler.crawl import CrawlStats
 from findex.crawler.runner import CrawlSettings, run_crawl
-from findex.parallel_benchmark import cpu_model, peak_rss_mb
 
 
 class RunResult(TypedDict):
@@ -113,7 +113,7 @@ def one_run(
         [
             sys.executable,
             "-m",
-            "findex.mirror_server",
+            "benchmarks.mirror_server",
             "--port",
             "0",
             "--pages",
@@ -132,7 +132,7 @@ def one_run(
             [
                 sys.executable,
                 "-m",
-                "findex.crawl_benchmark",
+                "benchmarks.crawl",
                 "--child",
                 "--port",
                 str(port),
@@ -268,7 +268,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--keepalive", action="store_true", help="сервер тримає з'єднання (HTTP/1.1)"
     )
-    parser.add_argument("--out", default="docs/bench_crawl.json")
+    parser.add_argument("--out", default="docs/benchmarks/bench_crawl.json")
     parser.add_argument("--render", help="надрукувати таблицю з готового JSON і вийти")
     args = parser.parse_args(argv)
     return child_main(args) if args.child else parent_main(args)

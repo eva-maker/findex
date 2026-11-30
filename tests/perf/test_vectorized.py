@@ -18,7 +18,9 @@ QUERIES = [
 
 @pytest.mark.parametrize("scorer", ["bm25", "tfidf"])
 @pytest.mark.parametrize("query", QUERIES)
-def test_same_ranking_as_lab3(synthetic_index: Index, query: str, scorer: ScorerName) -> None:
+def test_same_ranking_as_python_scorer(
+    synthetic_index: Index, query: str, scorer: ScorerName
+) -> None:
     k = synthetic_index.num_docs
     old = search(synthetic_index, query, scorer=make_scorer(scorer), k=k)
     new = search_vectorized(synthetic_index, query, scorer, k)
@@ -39,7 +41,7 @@ def test_top_k_is_prefix_of_full_ranking(synthetic_index: Index, scorer: ScorerN
 
 
 @pytest.mark.parametrize("scorer", ["bm25", "tfidf"])
-def test_tiny_index_matches_lab3(tiny_index: Index, scorer: ScorerName) -> None:
+def test_tiny_index_matches_python_scorer(tiny_index: Index, scorer: ScorerName) -> None:
     for query in ("cat", "cat OR dog", "the", "old man", "cat AND NOT dog"):
         old = search(tiny_index, query, scorer=make_scorer(scorer), k=10)
         new = search_vectorized(tiny_index, query, scorer, 10)

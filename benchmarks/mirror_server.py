@@ -3,7 +3,7 @@
 Це штучне дзеркало з N сторінок із посиланнями одна на одну й затримкою відповіді
 (``--latency``, імітація мережі). Окремий процес, щоб сервер не ділив GIL із краулером.
 
-    uv run python -m findex.mirror_server --port 8765 --pages 400 --latency 0.05 --faults
+    uv run python -m benchmarks.mirror_server --port 8765 --pages 400 --latency 0.05 --faults
 
 З ``--faults`` у сайті з'являються справжні збої, щоб було що обробляти:
   * /p/17 — перший запит отримує 429 із Retry-After: 1;

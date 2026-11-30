@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from findex.mirror_server import Server, page_html, serve
+from benchmarks.mirror_server import Server, page_html, serve
 
 
 @pytest.fixture

@@ -1,13 +1,13 @@
-"""Бенчмарк Лаби 5: скільки дає паралельна індексація.
+"""Бенчмарк: скільки дає паралельна індексація.
 
 Запуск (з кореня репозиторію):
 
-    uv run python -m findex.parallel_benchmark data/raw --tag gil
+    uv run python -m benchmarks.parallel_index data/raw --tag gil
 
 Скрипт сам проганяє сітку «executor x кількість воркерів», кожну клітинку по
 ``--repeat`` разів (за замовчуванням 3), і друкує таблицю з МЕДІАНАМИ у форматі
 Markdown, готову для README. Результат також пишеться у JSON (``--out``): з нього
-``scripts/plot_speedup.py`` малює графік.
+``benchmarks/plot_speedup.py`` малює графік.
 
 Кожен вимір іде в окремому свіжому процесі Python (``--child``): так пік пам'яті
 однієї клітинки не псує сусідню, а імпорти й кеші попереднього запуску не
@@ -259,7 +259,7 @@ def run_child(
     command = [
         sys.executable,
         "-m",
-        "findex.parallel_benchmark",
+        "benchmarks.parallel_index",
         "--child",
         str(corpus),
         "--executor",
@@ -430,7 +430,7 @@ def parent_main(args: argparse.Namespace) -> int:
             f"«the» {fingerprint[3]})."
         )
 
-    out: Path = args.out or Path(f"docs/bench_{args.tag}.json")
+    out: Path = args.out or Path(f"docs/benchmarks/bench_{args.tag}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
         json.dumps({"meta": meta, "rows": rows}, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -454,11 +454,11 @@ def child_main(args: argparse.Namespace) -> int:
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Бенчмарк паралельної індексації (Лаба 5).")
+    parser = argparse.ArgumentParser(description="Бенчмарк паралельної індексації.")
     parser.add_argument("corpus", type=Path, nargs="?", help="каталог з .txt (напр. data/raw)")
     parser.add_argument("--tag", default="gil", help="мітка запуску в назві файлу і на графіку")
     parser.add_argument(
-        "--out", type=Path, help="куди писати JSON (за замовч. docs/bench_<tag>.json)"
+        "--out", type=Path, help="куди писати JSON (за замовч. docs/benchmarks/bench_<tag>.json)"
     )
     parser.add_argument("--repeat", type=int, default=3, help="скільки разів міряти клітинку")
     parser.add_argument("--workers", default="1,2,4,8", help="кількості воркерів через кому")
