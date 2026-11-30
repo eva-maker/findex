@@ -53,3 +53,57 @@ def tiny_index_file(tiny_corpus: Path, tmp_path: Path) -> Path:
     path = tmp_path / "tiny.bin"
     save_index(build_index(tiny_corpus, positions=True), path)
     return path
+
+
+# --- database fixtures ---------------------------------------------------------------------------
+# Tests use a throwaway SQLite file by default (fast, no setup). Set TEST_DATABASE_URL to run the same
+# tests against PostgreSQL, as CI does; the schema there is dropped and recreated for every test.
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+async def _reset_schema(url: str) -> None:
+    from sqlalchemy import text
+
+    from findex.db.models import Base
+    from findex.db.session import make_engine
+
+    engine = make_engine(url)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+    await engine.dispose()
+
+
+@pytest.fixture
+def empty_database_url(tmp_path: Path) -> str:
+    """A database URL with no tables at all (for migration tests)."""
+    import asyncio
+    import os
+
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        return f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+    asyncio.run(_reset_schema(url))
+    return url
+
+
+@pytest.fixture
+def database_url(empty_database_url: str) -> str:
+    """A database URL with the schema created from the models."""
+    import asyncio
+
+    from findex.db.models import Base
+    from findex.db.session import make_engine
+
+    async def create() -> None:
+        engine = make_engine(empty_database_url)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        await engine.dispose()
+
+    asyncio.run(create())
+    return empty_database_url

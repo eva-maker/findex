@@ -1,0 +1,51 @@
+# Local stack: PostgreSQL + migrations + the search service.
+#   docker compose up --build
+# Then open http://localhost:8000 (UI) or http://localhost:8000/docs (API).
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: findex
+      POSTGRES_PASSWORD: findex
+      POSTGRES_DB: findex
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U findex -d findex"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # One-off job: apply migrations and import the sample corpus (idempotent: duplicates are skipped).
+  migrate:
+    build: .
+    image: findex:local
+    environment:
+      DATABASE_URL: postgresql://findex:findex@db:5432/findex
+    command: ["sh", "-c", "alembic upgrade head && findex db import corpus"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    image: findex:local
+    environment:
+      DATABASE_URL: postgresql://findex:findex@db:5432/findex
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  pgdata:

@@ -22,6 +22,8 @@ flowchart LR
         S --> CLI[CLI<br/>findex search]
         S --> API[FastAPI<br/>REST + HTML UI]
     end
+    API <-->|documents CRUD,<br/>search log, analytics| PG[(PostgreSQL)]
+    T -->|findex db import| PG
 ```
 
 ## Modules
@@ -38,7 +40,9 @@ flowchart LR
 | `ranking.py`, `vectorized.py` | BM25 / TF-IDF scorers behind a `Protocol`; NumPy CSR scorer with `argpartition` top-k |
 | `snippets.py` | Snippet window selection (O(n) sliding window) over cached NumPy token arrays |
 | `semantic.py` | Chunking, `fastembed` (ONNX MiniLM) embeddings, cosine search, Reciprocal Rank Fusion |
-| `web/` | FastAPI app factory, settings (`pydantic-settings`), dependencies, Pydantic schemas, Jinja2 templates |
+| `db/` | SQLAlchemy 2.0 models (`Document`, `SearchQuery`), async engine and session factory, repositories with all SQL |
+| `web/` | FastAPI app factory, `/api/v1` routers, settings (`pydantic-settings`), dependencies, Pydantic schemas, Jinja2 templates |
+| `migrations/` | Alembic migrations, run through the same async engine as the app |
 | `cli.py` | Typer CLI: `index`, `search`, `embed`, `stats`, `crawl`, `serve` |
 
 ## Key design decisions
@@ -68,10 +72,32 @@ so the hybrid mode merges result lists by Reciprocal Rank Fusion: `score = Σ 1 
 **Semantic mode is opt-in.** It is enabled only when `EMBEDDINGS_PATH` is set, so the service fits into a
 512 MB free-tier instance without the model loaded.
 
+**PostgreSQL is optional.** Without `DATABASE_URL` the service is read-only and `/api/v1` answers 503; the
+public demo runs this way on a free instance. The engine connects lazily, so the service starts while the
+database is down, and `/health` reports `database: unavailable` instead of failing.
+
+**Async SQLAlchemy, sync search.** Database endpoints are `async def` with `asyncpg`. Search endpoints stay
+plain `def`: the work is CPU-bound, so FastAPI runs them in its thread pool instead of blocking the event loop.
+
+**Search logging never slows down or breaks search.** Each search is written in a FastAPI background task
+after the response is sent; database errors there are logged and swallowed. Only the first page of a search
+is logged, so pagination does not inflate the statistics.
+
+**Repository layer.** All SQL lives in `db/repository.py`; routers deal with Python objects and HTTP only.
+Handlers commit explicitly, so `201 Created` is returned only after the row is stored.
+
+**Deduplication in the database.** Documents carry a SHA-256 of their content under a unique constraint.
+The repository checks first for a friendly 409, and still handles `IntegrityError` for concurrent inserts.
+
+**Portable models, tested migrations.** Column types are portable, so the same tests run on SQLite locally
+(fast, no setup) and on PostgreSQL in CI. A test applies all migrations, compares the resulting schema with the
+models (`alembic.autogenerate.compare_metadata`), and rolls them back.
+
 ## Error handling
 
 - Bad query syntax → `QueryError` → HTTP 400 with a readable message; invalid parameters → 422 (FastAPI).
-- Unknown document → 404; index not loaded → `/health` returns 503.
+- Unknown document → 404; index not loaded → `/health` returns 503; database not configured → 503 on
+  `/api/v1`; duplicate document → 409.
 - Any unexpected exception is logged with a request id and returned as a clean 500 with the same id in
   the `X-Request-ID` header.
 - The crawler treats a 5xx/timeout on `robots.txt` as "disallow all", a 4xx as "allow all"; redirect loops

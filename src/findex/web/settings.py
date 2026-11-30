@@ -12,3 +12,6 @@ class Settings(BaseSettings):
     # Семантичний пошук увімкнено, лише якщо задано файл векторів (див. `findex embed`).
     embeddings_path: Path | None = None
     embedding_cache: Path | None = None
+    # PostgreSQL connection string. Without it the service runs read-only on the index file,
+    # and the /api/v1 document and analytics endpoints answer 503.
+    database_url: str | None = None
