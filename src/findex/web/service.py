@@ -16,7 +16,8 @@ from findex.semantic import (
     rrf,
     semantic_rank,
 )
-from findex.snippets import load_doc_tokens, make_snippet, snippet_from_tokens
+from findex.snippets import make_snippet, snippet_from_tokens
+from findex.store import DocumentStore, FileStore
 from findex.vectorized import search_vectorized
 
 _MARK = "\x00"
@@ -40,13 +41,12 @@ class Page:
 
 
 def document_path(index: Index, doc_id: int, corpus_dir: Path | None) -> Path:
-    path = index.doc(doc_id).path
-    return corpus_dir / path.name if corpus_dir is not None else path
+    return FileStore(index, corpus_dir).path(doc_id)
 
 
 def run_search(
     index: Index,
-    corpus_dir: Path | None,
+    store: DocumentStore,
     query: str,
     k: int,
     page: int,
@@ -58,13 +58,9 @@ def run_search(
     hits = [
         Hit(
             doc_id=result.doc_id,
-            title=result.title,
+            title=store.title(result.doc_id),
             score=result.score,
-            snippet=snippet_from_tokens(
-                load_doc_tokens(document_path(index, result.doc_id, corpus_dir)),
-                terms,
-                mark=_MARK,
-            ),
+            snippet=snippet_from_tokens(store.tokens(result.doc_id), terms, mark=_MARK),
         )
         for result in ranked
     ]
@@ -102,7 +98,7 @@ class SemanticUnavailableError(Exception):
 
 def run_search_mode(
     index: Index,
-    corpus_dir: Path | None,
+    store: DocumentStore,
     query: str,
     k: int,
     page: int,
@@ -112,7 +108,7 @@ def run_search_mode(
 ) -> Page:
     """keyword — BM25/TF-IDF з мовою запитів; semantic — лише вектори; hybrid — RRF обох списків."""
     if mode == "keyword":
-        return run_search(index, corpus_dir, query, k, page, scorer)
+        return run_search(index, store, query, k, page, scorer)
     if semantic is None:
         raise SemanticUnavailableError("семантичний пошук вимкнено: немає файлу векторів")
     sem, embedder = semantic
@@ -131,14 +127,13 @@ def run_search_mode(
         [(h.doc_id, h.score) for h in sem_hits.values()] if mode == "semantic" else rrf(rankings)
     )
     window = fused[(page - 1) * k : page * k]
-    titles = {m.doc_id: m.path.stem for m in index.docs()}
     hits: list[Hit] = []
     for doc_id, score in window:
-        doc = load_doc_tokens(document_path(index, doc_id, corpus_dir))
+        doc = store.tokens(doc_id)
         snippet = snippet_from_tokens(doc, terms, mark=_MARK) if terms else ""
         if not snippet and doc_id in sem_hits:
             snippet = chunk_text(sem, sem_hits[doc_id].chunk, doc.text)
-        hits.append(Hit(doc_id, titles[doc_id], score, snippet))
+        hits.append(Hit(doc_id, store.title(doc_id), score, snippet))
     return Page(len(fused), (time.perf_counter() - started) * 1000, hits)
 
 

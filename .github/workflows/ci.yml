@@ -69,8 +69,20 @@ jobs:
           curl -fsS http://localhost:8000/health | tee /dev/stderr | grep -q '"database":"ok"'
           curl -fsS "http://localhost:8000/search?q=chess" | grep -q '"total"'
           curl -fsS -X POST http://localhost:8000/api/v1/documents \
-            -H 'content-type: application/json' -d '{"title":"ci","content":"smoke test document"}'
+            -H 'content-type: application/json' -d '{"title":"ci","content":"zeppelin smoke test"}'
           curl -fsS "http://localhost:8000/api/v1/documents?limit=1" | grep -q '"total":12'
+          # Two workers: the one that handled the POST finds the document at once, the other within
+          # INDEX_SYNC_INTERVAL. Require 6 hits in a row (requests land on both workers), max 20 s.
+          hits=0
+          for i in $(seq 40); do
+            if curl -fsS "http://localhost:8000/search?q=zeppelin" | grep -q '"title":"ci"'; then
+              hits=$((hits + 1)); [ "$hits" -ge 6 ] && break
+            else
+              hits=0
+            fi
+            sleep 0.5
+          done
+          [ "$hits" -ge 6 ]
 
       - name: Logs on failure
         if: failure()

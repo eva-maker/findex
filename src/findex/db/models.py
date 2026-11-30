@@ -54,3 +54,18 @@ class SearchQuery(Base):
     total: Mapped[int] = mapped_column(Integer)
     took_ms: Mapped[float] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DocumentEvent(Base):
+    """Change log of the documents table, written in the same transaction as the change.
+
+    Every service worker keeps its own in-memory search index and catches up by reading events after
+    the last one it applied. No foreign key: the event must outlive a deleted document.
+    """
+
+    __tablename__ = "document_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    document_id: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(16))  # "added" | "deleted"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

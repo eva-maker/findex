@@ -3,15 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from findex.corpus import read_document
+from findex.corpus import Document, load_document, read_document
 from findex.snippets import (
     Match,
     _best_center,  # pyright: ignore[reportPrivateUsage]
     load_doc_tokens,
     make_snippet,
     snippet_from_tokens,
-    warm_doc_tokens,
 )
+from findex.store import FileStore
 
 
 def best_center_quadratic(matches: list[Match], width: int) -> int:
@@ -57,6 +57,10 @@ def test_fast_snippet_equals_slow_on_tiny(tiny_corpus: Path) -> None:
             )
 
 
-def test_warm_doc_tokens_skips_missing(tiny_corpus: Path, tmp_path: Path) -> None:
-    paths = [*sorted(tiny_corpus.glob("*.txt")), tmp_path / "missing.txt"]
-    assert warm_doc_tokens(paths) == 3
+def test_file_store_warm_skips_missing(tiny_corpus: Path, tmp_path: Path) -> None:
+    from findex.index import index_documents
+
+    docs = [load_document(p) for p in sorted(tiny_corpus.glob("*.txt"))]
+    docs.append(Document(tmp_path / "missing.txt", "lost"))
+    index = index_documents(docs)
+    assert FileStore(index, None).warm() == 3

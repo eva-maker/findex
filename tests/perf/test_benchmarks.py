@@ -6,6 +6,7 @@ from pytest_benchmark.fixture import BenchmarkFixture
 from findex.index import build_index
 from findex.models import Index
 from findex.ranking import search
+from findex.store import FileStore
 from findex.vectorized import search_vectorized
 from findex.web.service import run_search, run_search_baseline
 
@@ -29,8 +30,8 @@ def test_bench_page_baseline(benchmark: BenchmarkFixture, synthetic_index: Index
 
 
 def test_bench_page_numpy(benchmark: BenchmarkFixture, synthetic_index: Index) -> None:
-    run_search(synthetic_index, None, QUERY, 10, 1, "bm25")
-    benchmark(run_search, synthetic_index, None, QUERY, 10, 1, "bm25")
+    run_search(synthetic_index, FileStore(synthetic_index, None), QUERY, 10, 1, "bm25")
+    benchmark(run_search, synthetic_index, FileStore(synthetic_index, None), QUERY, 10, 1, "bm25")
 
 
 def test_fast_page_is_not_slower_than_baseline(synthetic_index: Index) -> None:
@@ -43,7 +44,9 @@ def test_fast_page_is_not_slower_than_baseline(synthetic_index: Index) -> None:
             times.append(time.perf_counter() - started)
         return min(times)
 
-    run_search(synthetic_index, None, QUERY, 10, 1, "bm25")
-    fast = best(lambda: run_search(synthetic_index, None, QUERY, 10, 1, "bm25"))
+    run_search(synthetic_index, FileStore(synthetic_index, None), QUERY, 10, 1, "bm25")
+    fast = best(
+        lambda: run_search(synthetic_index, FileStore(synthetic_index, None), QUERY, 10, 1, "bm25")
+    )
     slow = best(lambda: run_search_baseline(synthetic_index, None, QUERY, 10, 1, "bm25"))
     assert fast < slow / 2

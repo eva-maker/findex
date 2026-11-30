@@ -18,6 +18,7 @@ from findex.models import DocMeta, Index, Posting
 from findex.ranking import matching_ids, search
 from findex.serialize import load_index
 from findex.snippets import load_doc_tokens
+from findex.store import FileStore
 from findex.vectorized import search_vectorized, vectors_for
 from findex.web.service import run_search, run_search_baseline
 
@@ -74,9 +75,11 @@ def page_rows(index: Index, corpus: Path, query: str, repeat: int) -> list[str]:
     baseline = median_ms(lambda: run_search_baseline(index, corpus, query, 10, 1, "bm25"), repeat)
     load_doc_tokens.cache_clear()
     started = time.perf_counter()
-    run_search(index, corpus, query, 10, 1, "bm25")
+    run_search(index, FileStore(index, corpus), query, 10, 1, "bm25")
     cold = (time.perf_counter() - started) * 1000
-    warm = median_ms(lambda: run_search(index, corpus, query, 10, 1, "bm25"), repeat)
+    warm = median_ms(
+        lambda: run_search(index, FileStore(index, corpus), query, 10, 1, "bm25"), repeat
+    )
     return [
         f"| Baseline (tokenize book on every request) | {baseline:.1f} | 1.0x |",
         f"| Cached, first request (builds token arrays) | {cold:.1f} | {baseline / cold:.1f}x |",

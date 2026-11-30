@@ -120,3 +120,89 @@ def test_search_survives_database_outage(tiny_index_file: Path, tiny_corpus: Pat
     with TestClient(create_app(settings)) as client:
         assert client.get("/search", params={"q": "cat"}).status_code == 200
         assert client.get("/health").json() == {"status": "ok", "database": "unavailable"}
+
+
+# --- INDEX_SOURCE=database: documents stored through the API are searchable --------------------
+
+
+@pytest.fixture
+def live_api(database_url: str) -> Iterator[TestClient]:
+    settings = make_settings(
+        index_source="database", database_url=database_url, index_sync_interval=0.05
+    )
+    with TestClient(create_app(settings)) as client:
+        yield client
+
+
+def search_ids(client: TestClient, query: str) -> list[int]:
+    response = client.get("/search", params={"q": query})
+    assert response.status_code == 200, response.text
+    return [int(hit["doc_id"]) for hit in response.json()["results"]]
+
+
+def test_document_is_searchable_right_after_create_and_gone_after_delete(
+    live_api: TestClient,
+) -> None:
+    assert search_ids(live_api, "grandmaster") == []
+    doc = create(live_api, "Chess Machine", "The machine beat a grandmaster at chess.")
+
+    results = live_api.get("/search", params={"q": "grandmaster"}).json()["results"]
+    assert [(r["doc_id"], r["title"]) for r in results] == [(doc["id"], "Chess Machine")]
+    assert "grandmaster" in results[0]["snippet"]
+
+    view = live_api.get(f"/docs/{doc['id']}").json()
+    assert view["title"] == "Chess Machine"
+    assert view["text"] == "The machine beat a grandmaster at chess."
+    page = live_api.get(f"/doc/{doc['id']}")
+    assert page.status_code == 200 and "beat a grandmaster" in page.text
+
+    assert live_api.delete(f"/api/v1/documents/{doc['id']}").status_code == 204
+    assert search_ids(live_api, "grandmaster") == []
+    assert live_api.get(f"/docs/{doc['id']}").status_code == 404
+
+
+def test_existing_documents_are_loaded_at_startup(tiny_corpus: Path, database_url: str) -> None:
+    from typer.testing import CliRunner
+
+    from findex.cli import app as cli
+
+    imported = CliRunner().invoke(
+        cli, ["db", "import", str(tiny_corpus), "--database-url", database_url]
+    )
+    assert imported.exit_code == 0, imported.output
+    settings = make_settings(index_source="database", database_url=database_url)
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/stats").json()["doc_count"] == 3
+        results = client.get("/search", params={"q": '"old man"'}).json()["results"]
+        assert [r["title"] for r in results] == ["c"]  # phrase queries work: positions are indexed
+
+
+def test_changes_reach_other_workers(database_url: str) -> None:
+    def worker() -> TestClient:
+        return TestClient(
+            create_app(
+                make_settings(
+                    index_source="database", database_url=database_url, index_sync_interval=0.05
+                )
+            )
+        )
+
+    with worker() as first, worker() as second:
+        doc = create(first, "Note", "zeppelins over the harbour")
+        deadline = time.monotonic() + 5
+        while search_ids(second, "zeppelins") != [doc["id"]]:
+            assert time.monotonic() < deadline, "the second worker never saw the new document"
+            time.sleep(0.05)
+
+
+def test_settings_validate_the_index_source(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="DATABASE_URL is required"):
+        make_settings(index_source="database")
+    with pytest.raises(ValidationError, match="INDEX_PATH is required"):
+        make_settings(index_source="file")
+    assert (
+        make_settings(index_source="database", database_url="sqlite+aiosqlite://").index_path
+        is None
+    )

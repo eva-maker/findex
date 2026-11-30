@@ -1,6 +1,6 @@
 [project]
 name = "findex"
-version = "1.1.0"
+version = "1.2.0"
 description = "Full-text and semantic search engine: async crawler, inverted index, BM25, FastAPI service"
 readme = "README.md"
 license = "MIT"

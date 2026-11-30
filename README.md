@@ -26,6 +26,9 @@ The free Render instance sleeps after 15 minutes of inactivity, so the first req
 - **PostgreSQL persistence:** async SQLAlchemy 2.0 + asyncpg, Alembic migrations, a documents CRUD API with
   pagination and deduplication, and search analytics (every search is logged in a background task; the
   top-queries report is a single `GROUP BY`).
+- **Live indexing:** with `INDEX_SOURCE=database` the search index is built from PostgreSQL and updated
+  incrementally: a document is searchable right after `POST` and gone right after `DELETE`, and every
+  uvicorn worker catches up through a change log, without restarts.
 - **Async crawler** on asyncio + httpx: respects `robots.txt`, per-host rate limits, retries with exponential
   backoff and `Retry-After`, streams pages to JSONL.
 - **Parallel indexing** with process / thread executors, benchmarked with and without the GIL.
@@ -37,6 +40,7 @@ The free Render instance sleeps after 15 minutes of inactivity, so the first req
 |---|---|
 | **Profiling-driven optimization** | cProfile showed 96% of time in snippet building; caching token arrays in NumPy made the search page **1286 ms → 2.8 ms** and throughput **7 → 286 RPS** (p95 12.6 s → 235 ms). [Details](docs/performance.md) |
 | **Concurrency, measured** | Processes give 1.8× on 4 cores, threads 0.87× under the GIL and 2.6× on free-threaded 3.13t; the async crawler goes from 11 to 79 pages/s at concurrency 20. [Details](docs/concurrency.md) |
+| **Live index over PostgreSQL** | Immutable index snapshots swapped atomically, copy-on-write incremental updates, and a transactional change log that every worker replays idempotently. Verified with property-based tests (incremental == rebuilt from scratch) and 30 concurrent writes against 2 workers. [Details](docs/architecture.md#live-indexing) |
 | **Search quality, evaluated** | precision@5 on labelled queries: semantic search wins on paraphrased queries (0.28 vs 0.16), BM25 is as good on keyword queries. [Details](docs/search-quality.md) |
 | **Quality gates** | 450+ tests (unit, property-based with Hypothesis, API, CLI, crawler with `httpx.MockTransport`, database tests against PostgreSQL in CI, a test that migrations match the models), 96% coverage, `pyright --strict`, ruff, Docker Compose smoke test in CI. |
 
@@ -55,8 +59,15 @@ Docker Compose · GitHub Actions · Render
 docker compose up --build
 ```
 
-This starts PostgreSQL, applies migrations, imports the sample corpus into the database and runs the service.
-Open http://localhost:8000 (UI) or http://localhost:8000/docs (interactive API docs).
+This starts PostgreSQL, applies migrations, imports the sample corpus into the database and runs the service
+with two workers and the index built from the database. Open http://localhost:8000 (UI) or
+http://localhost:8000/docs (interactive API docs), then try it:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/documents -H "Content-Type: application/json" \
+  -d '{"title": "Zeppelins", "content": "Airships over the harbour at dawn."}'
+curl "http://localhost:8000/search?q=airships"      # found immediately
+```
 
 ### Docker (search only, no database)
 
@@ -83,7 +94,7 @@ With a local PostgreSQL:
 cp .env.example .env            # edit DATABASE_URL if needed
 uv run alembic upgrade head
 uv run findex db import sample_corpus
-uv run findex serve
+INDEX_SOURCE=database uv run findex serve   # or keep the file index: uv run findex serve
 ```
 
 Semantic search (downloads a ~90 MB model once):
@@ -108,8 +119,9 @@ uv run findex search index.bin "machines that think" --mode semantic
 | `DELETE /api/v1/documents/{id}` | Delete → 204; unknown id → 404 |
 | `GET /api/v1/analytics/top-queries?limit=&days=` | Most frequent searches with average latency and zero-result rate |
 
-The `/api/v1` endpoints need a database and answer 503 without one; search itself never depends on the
-database being up.
+The `/api/v1` endpoints need a database and answer 503 without one. With `INDEX_SOURCE=file` (the default)
+search uses the prebuilt index file and never depends on the database; with `INDEX_SOURCE=database` the
+documents table is the source of truth and search follows it.
 
 ```bash
 curl "https://findex-4f0r.onrender.com/search?q=chess&k=3"
@@ -124,10 +136,12 @@ Configuration is read from environment variables (or `.env`):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INDEX_PATH` | — (required) | Path to the index file |
+| `INDEX_SOURCE` | `file` | `file`: prebuilt index file, read-only; `database`: index built from the documents table and kept in sync |
+| `INDEX_PATH` | — | Path to the index file (required with `INDEX_SOURCE=file`) |
 | `CORPUS_DIR` | — | Directory with the source texts (for snippets and document view) |
 | `DATABASE_URL` | — | PostgreSQL URL (`postgresql://user:pass@host/db`); enables `/api/v1` and search logging |
-| `EMBEDDINGS_PATH` | — | Enables semantic and hybrid modes |
+| `INDEX_SYNC_INTERVAL` | `2.0` | Seconds between checks for changes made by other workers |
+| `EMBEDDINGS_PATH` | — | Enables semantic and hybrid modes (file index only) |
 | `EMBEDDING_CACHE` | — | Model cache directory |
 | `LOG_LEVEL` | `INFO` | Logging level |
 
@@ -139,6 +153,8 @@ src/findex/
 ├── db/             SQLAlchemy models, async session, repositories
 ├── web/            FastAPI app, routers (/api/v1), schemas, settings, dependencies, templates
 ├── index.py        serial and parallel index building
+├── live.py         incremental copy-on-write index updates, search snapshots
+├── store.py        document stores: files on disk or documents loaded from the database
 ├── query.py        query language parser
 ├── ranking.py      BM25 / TF-IDF scorers
 ├── vectorized.py   NumPy scorer
@@ -173,8 +189,10 @@ benchmarks, and a Docker Compose smoke test of the whole stack on every push.
 
 - The index is loaded fully into memory in every worker, so it fits corpora of tens of MB, not millions of
   documents. Next step: a memory-mapped or database-backed posting store.
-- Documents stored through the API are not searchable yet: the search index is still built from files.
-  Next step: build the index from the database and update it incrementally in the background.
+- Every worker keeps the whole index and all texts in memory, and an update rebuilds the NumPy scorer
+  arrays (O(total postings)). Fine for thousands of documents; beyond that the next step would be a
+  segmented index (small new segments merged in the background) or a dedicated search engine.
+- Semantic search works only with the file index: vectors are computed offline for a fixed corpus.
 - Pickle is the default index format and is only safe for self-built files.
 - No stemming or stop-word handling in the keyword mode.
 

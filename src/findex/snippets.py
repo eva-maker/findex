@@ -82,17 +82,6 @@ def load_doc_tokens(path: Path) -> DocTokens:
     return build_doc_tokens(read_document(path))
 
 
-def warm_doc_tokens(paths: Iterable[Path]) -> int:
-    loaded = 0
-    for path in paths:
-        try:
-            load_doc_tokens(path)
-        except OSError:
-            continue
-        loaded += 1
-    return loaded
-
-
 def snippet_from_tokens(
     doc: DocTokens, terms: Iterable[str], width: int = 80, mark: str = "**"
 ) -> str:

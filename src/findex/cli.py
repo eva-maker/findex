@@ -36,6 +36,7 @@ from findex.semantic import (
 from findex.serialize import IndexLoadError, open_index, save_index
 from findex.snippets import make_snippet
 from findex.stats import index_stats
+from findex.store import FileStore
 from findex.web.service import SemanticUnavailableError, run_search_mode
 
 log = logging.getLogger(__name__)
@@ -271,7 +272,9 @@ def search_command(
             else:
                 sem = SemanticIndex.load(embeddings)
                 pair = (sem, FastEmbedder(sem.model))
-                page = run_search_mode(index, None, query, k, 1, scorer.as_name(), mode.value, pair)
+                page = run_search_mode(
+                    index, FileStore(index, None), query, k, 1, scorer.as_name(), mode.value, pair
+                )
                 for rank, hit in enumerate(page.hits, start=1):
                     snippet = hit.snippet.replace(_MARK, "") if as_json else hit.snippet
                     rows.append((rank, hit.score, hit.doc_id, index.doc(hit.doc_id).path, snippet))
@@ -500,8 +503,9 @@ def serve_command(
         os.environ["INDEX_PATH"] = str(index_path)
     if corpus_dir is not None:
         os.environ["CORPUS_DIR"] = str(corpus_dir)
-    if "INDEX_PATH" not in os.environ and not Path(".env").is_file():
-        fail("вкажіть --index або змінну оточення INDEX_PATH")
+    from_database = os.environ.get("INDEX_SOURCE") == "database"
+    if not from_database and "INDEX_PATH" not in os.environ and not Path(".env").is_file():
+        fail("вкажіть --index або змінну оточення INDEX_PATH (або INDEX_SOURCE=database)")
     # factory=True: uvicorn сам викличе create_app() у кожному процесі.
     uvicorn.run("findex.web.app:create_app", factory=True, host=host, port=port, workers=workers)
 

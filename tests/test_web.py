@@ -6,10 +6,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from findex.live import SearchSnapshot
 from findex.models import Index
 from findex.serialize import IndexLoadError, save_index
+from findex.store import FileStore
 from findex.web.app import create_app
-from findex.web.deps import get_index
+from findex.web.deps import get_snapshot
 from findex.web.settings import Settings
 
 
@@ -18,11 +20,15 @@ def make_settings(index_path: Path, corpus_dir: Path | None = None, **extra: boo
     return Settings(_env_file=None, index_path=index_path, corpus_dir=corpus_dir, **extra)  # pyright: ignore[reportCallIssue]
 
 
+def file_snapshot(index: Index, corpus_dir: Path | None) -> SearchSnapshot:
+    return SearchSnapshot(index, FileStore(index, corpus_dir))
+
+
 @pytest.fixture
 def client(tiny_index: Index, tiny_corpus: Path, tmp_path: Path) -> Iterator[TestClient]:
     app = create_app(make_settings(tmp_path / "unused.bin", tiny_corpus))
     # Підміна залежності: маршрути отримують крихітний індекс, файл з диска не потрібен.
-    app.dependency_overrides[get_index] = lambda: tiny_index
+    app.dependency_overrides[get_snapshot] = lambda: file_snapshot(tiny_index, tiny_corpus)
     yield TestClient(app)
 
 
@@ -110,7 +116,8 @@ def test_request_id_header(client: TestClient) -> None:
 
 def test_unexpected_error_is_clean_500(tiny_index: Index, tmp_path: Path) -> None:
     app = create_app(make_settings(tmp_path / "unused.bin", tmp_path / "no_such_dir"))
-    app.dependency_overrides[get_index] = lambda: tiny_index
+    missing = tmp_path / "no_such_dir"
+    app.dependency_overrides[get_snapshot] = lambda: file_snapshot(tiny_index, missing)
     # Каталог корпусу відсутній -> FileNotFoundError усередині маршруту: це «несподіваний» виняток.
     response = TestClient(app, raise_server_exceptions=False).get("/docs/0")
     assert response.status_code == 500
@@ -161,7 +168,7 @@ def test_bench_routes_only_when_enabled(
     off = create_app(make_settings(tmp_path / "x.bin", tiny_corpus))
     on = create_app(make_settings(tmp_path / "x.bin", tiny_corpus, enable_bench_routes=True))
     for app in (off, on):
-        app.dependency_overrides[get_index] = lambda: tiny_index
+        app.dependency_overrides[get_snapshot] = lambda: file_snapshot(tiny_index, tiny_corpus)
     assert TestClient(off).get("/_bench/search-async", params={"q": "cat"}).status_code == 404
     for path in ("/_bench/search-async", "/_bench/search-to-thread"):
         response = TestClient(on).get(path, params={"q": "cat"})
@@ -170,5 +177,5 @@ def test_bench_routes_only_when_enabled(
 
 def test_settings_require_index_path(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("INDEX_PATH", raising=False)
-    with pytest.raises(ValueError, match="index_path"):
+    with pytest.raises(ValueError, match="INDEX_PATH"):
         Settings(_env_file=None)  # pyright: ignore[reportCallIssue]

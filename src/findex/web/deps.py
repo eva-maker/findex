@@ -5,6 +5,8 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from findex.db.session import SessionFactory
+from findex.db.sync import IndexSynchronizer
+from findex.live import SearchSnapshot
 from findex.models import Index
 from findex.semantic import Embedder, SemanticIndex
 from findex.web.settings import Settings
@@ -15,16 +17,37 @@ def get_settings(request: Request) -> Settings:
     return settings
 
 
-def get_index(request: Request) -> Index:
-    index: Index | None = getattr(request.app.state, "index", None)
-    if index is None:
+def get_snapshot(request: Request) -> SearchSnapshot:
+    """The search snapshot for this request.
+
+    Read once per request (FastAPI caches dependencies), so the index and the document store always
+    belong together even if a background sync publishes a new snapshot meanwhile.
+    """
+    snapshot: SearchSnapshot | None = getattr(request.app.state, "snapshot", None)
+    if snapshot is None:
         # Індекс ще не завантажено (або lifespan не запускався): чесно кажемо «зараз недоступно».
         raise HTTPException(status_code=503, detail="індекс ще не завантажено")
-    return index
+    return snapshot
+
+
+SnapshotDep = Annotated[SearchSnapshot, Depends(get_snapshot)]
+
+
+def get_index(snapshot: SnapshotDep) -> Index:
+    return snapshot.index
 
 
 IndexDep = Annotated[Index, Depends(get_index)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def get_synchronizer(request: Request) -> IndexSynchronizer | None:
+    """Present only with INDEX_SOURCE=database."""
+    sync: IndexSynchronizer | None = getattr(request.app.state, "sync", None)
+    return sync
+
+
+SyncDep = Annotated[IndexSynchronizer | None, Depends(get_synchronizer)]
 
 
 def get_semantic(request: Request) -> tuple[SemanticIndex, Embedder] | None:
